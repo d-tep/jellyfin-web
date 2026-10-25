@@ -40,18 +40,6 @@ function getAllSectionsToShow(userSettings) {
         sections.push(section);
     }
 
-    // Ensure libraries are visible in TV layout
-    if (
-        layoutManager.tv
-            && !sections.includes(HomeSectionType.SmallLibraryTiles)
-            && !sections.includes(HomeSectionType.LibraryButtons)
-    ) {
-        return [
-            HomeSectionType.SmallLibraryTiles,
-            ...sections
-        ];
-    }
-
     return sections;
 }
 
