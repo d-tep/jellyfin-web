@@ -66,7 +66,7 @@
 .floatingGuideTimes {
     display: flex;
     flex-shrink: 0;
-    margin: 0 0.6em 0.3em 13em;
+    margin: 0 0.6em 0.3em 13.5em;
 
     span {
         width: 25%;
@@ -100,6 +100,14 @@
     &[aria-current] { color: #70dcff; }
 }
 
+// A distinct label column leaves the timeline easy to scan.
+.floatingLiveGuide .floatingGuideChannel {
+    margin-right: 0.5em;
+    border-color: #52667d;
+    background: #172333;
+    font-weight: 600;
+}
+
 .floatingGuidePrograms {
     position: relative;
     flex: 1;
@@ -125,6 +133,16 @@
     padding-left: 0.6em;
 }
 
+// Insets and dark gutters separate adjacent programmes without moving
+// their time-based positions. Existing focus and current-channel colours stay.
+.floatingLiveGuide .floatingGuideProgram,
+.floatingLiveGuide .floatingGuideEmpty {
+    border-color: #0c121b;
+    border-radius: 0.35em;
+    box-shadow: inset 0 0 0 1px #63758c;
+    padding: 0.45em 0.65em;
+}
+
 .floatingGuideStatus {
     flex-shrink: 0;
     min-height: 1.4em;
@@ -137,7 +155,7 @@
     .floatingGuideHeader { flex-wrap: wrap; }
     .floatingGuideActions { margin-top: 0.4em; }
     .floatingGuideChannel { flex-basis: 8em; }
-    .floatingGuideTimes { margin-left: 8em; }
+    .floatingGuideTimes { margin-left: 8.5em; }
 }
 
 .floatingLiveGuide button:focus {

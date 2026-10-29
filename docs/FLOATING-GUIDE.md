@@ -25,6 +25,11 @@ It refreshes the current time window once per minute, ignores stale responses,
 and disposes its refresh timer when closed or playback ends. Movies, episodes,
 and playback on a remote player do not show the Guide button.
 
+Programme tiles have individual outlines and dark gutters. Channel labels use a
+darker background and a gap before the timeline. Current-channel and focus
+highlights retain their original colours. This styling is included in private
+TV installer 0.1.37.
+
 ## Checks
 
 ```sh
