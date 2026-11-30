@@ -1423,6 +1423,7 @@
     "PlaybackError.MEDIA_DECODE_ERROR": "Playback failed due to an error decoding the media.",
     "PlaybackError.MEDIA_NOT_SUPPORTED": "Playback failed because the media is not supported by this client.",
     "PlaybackError.NETWORK_ERROR": "Playback failed due to a network error.",
+    "PlaybackError.STREAM_RECOVERY_FAILED": "The stream could not be restored after 5 automatic attempts. Please retry playback from your saved position, or try another version of this episode.",
     "PlaybackError.NO_MEDIA_ERROR": "Unable to find a valid media source to play.",
     "PlaybackError.PLAYER_ERROR": "Playback failed due to a fatal player error.",
     "PlaybackError.SERVER_ERROR": "Playback failed due to a server error.",

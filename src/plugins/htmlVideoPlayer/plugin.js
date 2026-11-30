@@ -46,6 +46,7 @@ import { includesAny } from '../../utils/container.ts';
 import { isHls } from '../../utils/mediaSource.ts';
 import alert from '../../components/alert';
 import { RemoteSubtitleStream } from './remoteSubtitleStream';
+import { PlaybackRecovery } from './playbackRecovery';
 
 const NATIVE_UNSUPPORTED_SUBTITLE_CODECS = ['ssa', 'ass', 'pgssub', 'dvdsub', 'vobsub'];
 const ASS_SUBTITLE_CODECS = ['ssa', 'ass'];
@@ -503,6 +504,10 @@ export class HtmlVideoPlayer {
     }
 
     async play(options) {
+        if (!options.isPlaybackRecovery) {
+            this.playbackRecovery?.dispose();
+            this.playbackRecovery = null;
+        }
         this.#started = false;
         this.#timeUpdated = false;
 
@@ -517,10 +522,33 @@ export class HtmlVideoPlayer {
         }
 
         const elem = await this.createMediaElement(options);
+        if (options.recoveryGuard && !options.recoveryGuard()) return;
         this.#applyAspectRatio(options.aspectRatio || this.getAspectRatio());
 
         await this.updateVideoUrl(options);
+        if (options.recoveryGuard && !options.recoveryGuard()) return;
         return this.setCurrentSrc(elem, options);
+    }
+
+    configurePlaybackRecovery(elem, options) {
+        if (!options.isPlaybackRecovery && browser.tizen
+            && options.mediaSource.Protocol === 'Http'
+            && (options.item?.Type === 'Episode' || options.item?.Type === 'Movie')
+            && options.playMethod === 'Transcode'
+            && options.mediaSource.RunTimeTicks > 0) {
+            this.playbackRecovery = new PlaybackRecovery({
+                startPosition: (options.playerStartPositionTicks || 0) / 10000000,
+                snapshot: () => ({
+                    position: elem.currentTime + (this._currentPlayOptions?.transcodingOffsetTicks || 0) / 10000000,
+                    duration: options.mediaSource.RunTimeTicks / 10000000,
+                    paused: elem.paused && !elem.error,
+                    seeking: elem.seeking,
+                    ended: elem.ended
+                }),
+                refresh: (position, isCurrent) => playbackManager.refreshPlaybackStream(this, position * 10000000, isCurrent),
+                failed: () => playbackManager.failPlaybackRecovery(this)
+            });
+        }
     }
 
     /**
@@ -566,6 +594,10 @@ export class HtmlVideoPlayer {
                 }
 
                 const includeCorsCredentials = await getIncludeCorsCredentials();
+                if (options.recoveryGuard && !options.recoveryGuard()) {
+                    resolve();
+                    return;
+                }
 
                 const hls = new Hls({
                     startPosition: options.playerStartPositionTicks / 10000000,
@@ -629,6 +661,7 @@ export class HtmlVideoPlayer {
         this.#audioTrackIndexToSetOnPlaying = options.playMethod === 'Transcode' ? null : options.mediaSource.DefaultAudioStreamIndex;
 
         this._currentPlayOptions = options;
+        this.configurePlaybackRecovery(elem, options);
 
         if (secondaryTrackValid) {
             this.#secondarySubtitleTrackIndexToSetOnPlaying = options.mediaSource.DefaultSecondarySubtitleStreamIndex == null ? -1 : options.mediaSource.DefaultSecondarySubtitleStreamIndex;
@@ -655,6 +688,7 @@ export class HtmlVideoPlayer {
             elem.autoplay = true;
 
             const includeCorsCredentials = await getIncludeCorsCredentials();
+            if (options.recoveryGuard && !options.recoveryGuard()) return;
             if (includeCorsCredentials) {
                 // Safari will not send cookies without this
                 elem.crossOrigin = 'use-credentials';
@@ -943,6 +977,8 @@ export class HtmlVideoPlayer {
     }
 
     stop(destroyPlayer) {
+        this.playbackRecovery?.dispose();
+        this.playbackRecovery = null;
         const elem = this.#mediaElement;
         const src = this.#currentSrc;
 
@@ -964,6 +1000,8 @@ export class HtmlVideoPlayer {
     }
 
     destroy() {
+        this.playbackRecovery?.dispose();
+        this.playbackRecovery = null;
         this.setSubtitleOffset.cancel();
 
         destroyHlsPlayer(this);
@@ -1013,6 +1051,7 @@ export class HtmlVideoPlayer {
      * @param e {Event} The event received from the `<video>` element
      */
     onEnded = (e) => {
+        if (this.playbackRecovery?.recover()) return;
         /**
          * @type {HTMLMediaElement}
          */
@@ -1188,6 +1227,15 @@ export class HtmlVideoPlayer {
     onWaiting = () => {
         Events.trigger(this, 'waiting');
     };
+
+    recoverPlayback(errorType) {
+        return (errorType === MediaError.NETWORK_ERROR || errorType === MediaError.FATAL_HLS_ERROR)
+            && this.playbackRecovery?.recover();
+    }
+
+    cancelPlaybackRecovery() {
+        this.playbackRecovery?.cancel();
+    }
 
     /**
      * @private
@@ -2211,6 +2259,7 @@ export class HtmlVideoPlayer {
     }
 
     pause() {
+        this.cancelPlaybackRecovery();
         const mediaElement = this.#mediaElement;
         if (mediaElement) {
             mediaElement.pause();

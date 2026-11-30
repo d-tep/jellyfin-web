@@ -1665,6 +1665,7 @@ export class PlaybackManager {
             ticks = Math.max(0, ticks);
 
             player = player || self._currentPlayer;
+            player?.cancelPlaybackRecovery?.();
             if (player && !enableLocalPlaylistManagement(player)) {
                 return player.seek(ticks);
             }
@@ -1724,9 +1725,10 @@ export class PlaybackManager {
 
             const currentItem = self.currentItem(player);
 
-            player.getDeviceProfile(currentItem, {
+            return player.getDeviceProfile(currentItem, {
                 isRetry: params.EnableDirectPlay === false
             }).then(function (deviceProfile) {
+                if (params.recoveryGuard && !params.recoveryGuard()) return;
                 const audioStreamIndex = params.AudioStreamIndex == null ? getPlayerData(player).audioStreamIndex : params.AudioStreamIndex;
                 const subtitleStreamIndex = params.SubtitleStreamIndex == null ? getPlayerData(player).subtitleStreamIndex : params.SubtitleStreamIndex;
                 const secondarySubtitleStreamIndex = params.SecondarySubtitleStreamIndex == null ? getPlayerData(player).secondarySubtitleStreamIndex : params.SecondarySubtitleStreamIndex;
@@ -1754,18 +1756,28 @@ export class PlaybackManager {
                     allowAudioStreamCopy: params.AllowAudioStreamCopy
                 };
 
-                getPlaybackInfo(player, apiClient, currentItem, deviceProfile, currentMediaSource.Id, liveStreamId, options).then(function (result) {
+                return getPlaybackInfo(player, apiClient, currentItem, deviceProfile, currentMediaSource.Id, liveStreamId, options).then(function (result) {
+                    if (params.recoveryGuard && !params.recoveryGuard()) return;
+                    if (params.recoveryGuard && (result.ErrorCode || !result.MediaSources?.length)) {
+                        throw new Error('Playback recovery returned no media source');
+                    }
                     if (validatePlaybackInfoResult(self, result)) {
                         // Changing streams requests only the active source; keep the version availability flag.
                         result.MediaSources[0].hasAlternateVersions = currentMediaSource.hasAlternateVersions;
                         currentMediaSource = result.MediaSources[0];
+                        if (params.recoveryGuard) {
+                            currentMediaSource.DefaultSecondarySubtitleStreamIndex = secondarySubtitleStreamIndex;
+                        }
 
                         const streamInfo = createStreamInfo(apiClient, currentItem.MediaType, currentItem, currentMediaSource, ticks, player);
                         streamInfo.fullscreen = currentPlayOptions.fullscreen;
                         streamInfo.lastMediaInfoQuery = lastMediaInfoQuery;
                         streamInfo.resetSubtitleOffset = false;
+                        streamInfo.isPlaybackRecovery = !!params.recoveryGuard;
+                        streamInfo.recoveryGuard = params.recoveryGuard;
 
                         if (!streamInfo.url) {
+                            if (params.recoveryGuard) throw new Error('Playback recovery returned no stream URL');
                             cancelPlayback();
                             showPlaybackInfoErrorMessage(self, `PlaybackError.${MediaError.NO_MEDIA_ERROR}`);
                             return;
@@ -1776,6 +1788,12 @@ export class PlaybackManager {
                         getPlayerData(player).audioStreamIndex = audioStreamIndex;
                         getPlayerData(player).maxStreamingBitrate = maxBitrate;
 
+                        if (params.recoveryGuard) {
+                            return apiClient.stopActiveEncodings(playSessionId).then(function () {
+                                if (!params.recoveryGuard()) return;
+                                return setSrcIntoPlayer(apiClient, player, streamInfo);
+                            });
+                        }
                         changeStreamToUrl(apiClient, player, playSessionId, streamInfo);
                     }
                 });
@@ -1806,13 +1824,16 @@ export class PlaybackManager {
             playerData.streamInfo = streamInfo;
 
             return player.play(streamInfo).then(function () {
+                if (streamInfo.recoveryGuard && !streamInfo.recoveryGuard()) return;
                 playerData.isChangingStream = false;
                 streamInfo.started = true;
                 streamInfo.ended = false;
 
                 sendProgressUpdate(player, 'timeupdate');
             }, function (e) {
+                if (streamInfo.recoveryGuard && !streamInfo.recoveryGuard()) return;
                 playerData.isChangingStream = false;
+                if (streamInfo.isPlaybackRecovery) throw e;
 
                 onPlaybackError.call(player, e, {
                     type: getMediaError(e),
@@ -3498,6 +3519,7 @@ export class PlaybackManager {
             error = error || {};
 
             const errorType = error.type;
+            if (player.recoverPlayback?.(errorType)) return;
 
             console.warn('[playbackmanager] onPlaybackError:', e, error);
 
@@ -3530,6 +3552,18 @@ export class PlaybackManager {
 
             onPlaybackStopped.call(player, e, `.${errorType}`);
         }
+
+        self.refreshPlaybackStream = function (player, ticks, isCurrent) {
+            return changeStream(player, ticks, {
+                recoveryGuard: isCurrent,
+                EnableDirectPlay: false,
+                EnableDirectStream: false
+            });
+        };
+
+        self.failPlaybackRecovery = function (player) {
+            onPlaybackStopped.call(player, null, '.STREAM_RECOVERY_FAILED');
+        };
 
         function onPlaybackStopped(e, displayErrorCode) {
             const player = this;
