@@ -531,7 +531,7 @@ export class HtmlVideoPlayer {
     }
 
     configurePlaybackRecovery(elem, options) {
-        if (!options.isPlaybackRecovery && browser.tizen
+        if (!options.isPlaybackRecovery && (browser.tizen || appHost.supports('playbackrecovery'))
             && options.mediaSource.Protocol === 'Http'
             && (options.item?.Type === 'Episode' || options.item?.Type === 'Movie')
             && options.playMethod === 'Transcode'
@@ -1685,7 +1685,7 @@ export class HtmlVideoPlayer {
      */
     async renderTracksEvents(videoElement, track, item, targetTextTrackIndex = PRIMARY_TEXT_TRACK_INDEX) {
         const source = this._currentPlayOptions.mediaSource;
-        if (browser.tizen && this._currentPlayOptions.playMethod === 'Transcode'
+        if ((browser.tizen || appHost.supports('sharedplaybacksubtitles')) && this._currentPlayOptions.playMethod === 'Transcode'
             && source.Protocol === 'Http' && !source.IsInfiniteStream && !track.IsExternal
             && ['subrip', 'srt', 'webvtt', 'vtt', 'mov_text'].includes((track.Codec || '').toLowerCase())
             && await this.renderRemoteSubtitleStream(videoElement, track, item, targetTextTrackIndex)) {
