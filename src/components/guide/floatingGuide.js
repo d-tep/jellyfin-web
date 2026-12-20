@@ -17,14 +17,14 @@ export function layoutPrograms(programs, channelId, start, end) {
 }
 
 // A separate dialog keeps the current player and route alive while browsing.
-export default function openFloatingGuide({ apiClient, channelId, onTune, onClose }) {
+export default function openFloatingGuide({ apiClient, channelId, onTune, onClose, autoCloseMs = 0 }) {
     const owner = apiClient.getCurrentUserId();
     const dialog = dialogHelper.createDialog({ enableHistory: false, autoFocus: false, scrollY: false });
     dialog.classList.add('dialog-fixedSize', 'floatingLiveGuide');
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');
     dialog.setAttribute('aria-label', 'Live TV guide');
-    dialog.innerHTML = '<div class="floatingGuideHeader"><h2>Live TV guide</h2><div class="floatingGuideActions"><button type="button" data-action="earlier">Earlier</button><button type="button" data-action="now">Now</button><button type="button" data-action="later">Later</button><button type="button" data-action="retry">Refresh</button><button type="button" data-action="close">Close</button></div></div><div class="floatingGuideDetail"></div><div class="floatingGuideTimes"></div><div class="floatingGuideRows"></div><div class="floatingGuideStatus" role="status" aria-live="polite"></div>';
+    dialog.innerHTML = '<div class="floatingGuideHeader"><h2>Live TV guide</h2><div class="floatingGuideActions"><button type="button" data-action="earlier">Earlier</button><button type="button" data-action="now">Now</button><button type="button" data-action="later">Later</button><button type="button" data-action="retry">Refresh</button><button type="button" data-action="close">Close</button></div></div><div class="floatingGuideAutoClose" role="status" hidden></div><div class="floatingGuideDetail"></div><div class="floatingGuideTimes"></div><div class="floatingGuideRows"></div><div class="floatingGuideStatus" role="status" aria-live="polite"></div>';
     const rows = dialog.querySelector('.floatingGuideRows');
     const status = dialog.querySelector('.floatingGuideStatus');
     const detail = dialog.querySelector('.floatingGuideDetail');
@@ -271,17 +271,47 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         if (cell) detail.textContent = cell.title + (cell.dataset.description ? ' · ' + cell.dataset.description : '');
         else if (event.target.dataset.watch) detail.textContent = (event.target.title || event.target.textContent) + ' · Select to watch. Browsing alone does not change playback.';
     });
+    // A guide opened automatically closes unless the viewer interacts with it.
+    const interactions = ['keydown', 'pointerdown', 'touchstart', 'wheel'];
+    const autoClose = dialog.querySelector('.floatingGuideAutoClose');
+    let autoCloseTimer = 0;
+    let autoCloseTick = 0;
+    function keepOpen() {
+        clearTimeout(autoCloseTimer);
+        clearInterval(autoCloseTick);
+        autoCloseTimer = 0;
+        autoCloseTick = 0;
+        autoClose.hidden = true;
+        for (const name of interactions) document.removeEventListener(name, keepOpen, true);
+    }
+    if (autoCloseMs > 0) {
+        const ends = Date.now() + autoCloseMs;
+        const paint = () => {
+            autoClose.textContent = 'Closing in ' + Math.max(1, Math.ceil((ends - Date.now()) / 1000)) + ' s · press any button to keep the guide open';
+        };
+        paint();
+        autoClose.hidden = false;
+        autoCloseTick = setInterval(paint, 1000);
+        autoCloseTimer = setTimeout(() => {
+            keepOpen();
+            dialog.dataset.autoClosed = 'true';
+            close();
+        }, autoCloseMs);
+        for (const name of interactions) document.addEventListener(name, keepOpen, { capture: true, passive: true });
+    }
     dialog.addEventListener('closing', () => {
+        keepOpen();
         closing = true;
         generation++;
         clearInterval(refreshTimer);
     });
     dialog.addEventListener('close', () => {
+        keepOpen();
         closed = true;
         generation++;
         clearInterval(refreshTimer);
         inputManager.off(dialog, command);
-        onClose?.();
+        onClose?.({ automatic: dialog.dataset.autoClosed === 'true' });
     }, { once: true });
     inputManager.on(dialog, command);
     void dialogHelper.open(dialog);

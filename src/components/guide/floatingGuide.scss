@@ -55,6 +55,17 @@
     }
 }
 
+.floatingGuideAutoClose {
+    flex-shrink: 0;
+    margin-top: 0.3em;
+    font-size: 0.85em;
+    opacity: 0.75;
+}
+
+.floatingGuideAutoClose[hidden] {
+    display: none;
+}
+
 .floatingGuideDetail {
     flex-shrink: 0;
     height: 2.7em;

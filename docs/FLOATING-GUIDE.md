@@ -19,6 +19,20 @@ above it and does not navigate away from the player.
   the current player.
 - Explicit volume and play/pause commands remain available while browsing.
 
+## Live TV startup
+
+Selecting Live TV from the TV home or menu plays the channel the user last
+watched (the server's `LastPlayedDate`), or the first channel when none was
+watched or it cannot start, and opens this guide over the video. The startup
+guide shows a countdown and closes after 10 seconds. Any key press, pointer,
+touch or wheel input cancels the countdown, and the guide then stays open until
+dismissed. A guide opened manually never closes on its own.
+
+Each Live TV history entry starts playback once (tracked by history key in
+session storage), so Back from the player shows the Live TV tabs instead of
+restarting the channel. Opening a specific tab or restoring a cached view does
+not start playback.
+
 The panel uses the current user's Jellyfin API client and visible channel list.
 It loads at most 500 channels and reports truncation if the server returns more.
 It refreshes the current time window once per minute, ignores stale responses,
@@ -33,13 +47,14 @@ TV installer 0.1.37.
 ## Checks
 
 ```sh
-npm test -- src/components/guide/floatingGuide.test.ts
+npm test -- src/components/guide/floatingGuide.test.ts src/components/guide/liveStartup.test.ts
 npm run build:check
 ```
 
 Tests cover clipped programme geometry, safe text rendering, no implicit tune,
 D-pad focus, explicit channel switching, missing EPG, API failures, late results,
-account changes, Back/G and timer cleanup. The browser fixture also verifies a
+account changes, Back/G, timer cleanup, the 10-second startup auto-close and its
+cancellation by input, and once-per-entry Live TV startup. The browser fixture also verifies a
 synthetic video's playhead advances while the panel is open, Back preserves
 playback, and the panel fits 1920×1080 and 1280×720 viewports. Physical Samsung
 remote and provider playback checks remain necessary on the final installed app.

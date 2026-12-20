@@ -53,6 +53,42 @@ describe('floating playback guide', () => {
         vi.useRealTimers();
     });
 
+    it('closes an automatically opened guide after ten seconds without interaction', async () => {
+        const onClose = vi.fn();
+        close = openFloatingGuide({ apiClient: api(), channelId: 'one', onTune: vi.fn(), onClose, autoCloseMs: 10000 }).close;
+        await flush();
+        const hint = document.querySelector<HTMLElement>('.floatingGuideAutoClose');
+        expect(hint?.hidden).toBe(false);
+        expect(hint?.textContent).toContain('Closing in 10 s');
+        vi.advanceTimersByTime(9000);
+        expect(onClose).not.toHaveBeenCalled();
+        expect(hint?.textContent).toContain('Closing in 1 s');
+        vi.advanceTimersByTime(1000);
+        expect(onClose).toHaveBeenCalledWith({ automatic: true });
+        expect(document.querySelector('.floatingLiveGuide')).toBeNull();
+    });
+
+    it('keeps an automatically opened guide open after any interaction', async () => {
+        const onClose = vi.fn();
+        close = openFloatingGuide({ apiClient: api(), channelId: 'one', onTune: vi.fn(), onClose, autoCloseMs: 10000 }).close;
+        await flush();
+        vi.advanceTimersByTime(4000);
+        keyboard('ArrowDown');
+        expect(document.querySelector<HTMLElement>('.floatingGuideAutoClose')?.hidden).toBe(true);
+        vi.advanceTimersByTime(60000);
+        expect(onClose).not.toHaveBeenCalled();
+        keyboard('Escape');
+        expect(onClose).toHaveBeenCalledWith({ automatic: false });
+    });
+
+    it('leaves a manually opened guide open until it is closed', async () => {
+        const { onClose } = open();
+        await flush();
+        expect(document.querySelector<HTMLElement>('.floatingGuideAutoClose')?.hidden).toBe(true);
+        vi.advanceTimersByTime(120000);
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
     it('clips programme geometry to the visible time window and rejects malformed dates', () => {
         const programs = [current, future, { ...current, StartDate: 'invalid' }, { ...current, EndDate: '2026-10-28T23:00:00Z' }];
         const cells = layoutPrograms(programs, 'one', now, now + 60 * 60000);

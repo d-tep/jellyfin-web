@@ -4,6 +4,7 @@ import imageLoader from 'components/images/imageLoader';
 import layoutManager from 'components/layoutManager';
 import loading from 'components/loading/loading';
 import * as mainTabsManager from 'components/maintabsmanager';
+import { shouldStartLiveTv, startLiveTv } from 'components/guide/liveStartup';
 import globalize from 'lib/globalize';
 import inputManager from 'scripts/inputManager';
 import * as userSettings from 'scripts/settings/userSettings';
@@ -372,6 +373,12 @@ export default function (view, params) {
 
         if (!isViewRestored) {
             mainTabsManager.selectedTabIndex(initialTabIndex);
+        }
+
+        // Selecting Live TV plays a channel with the guide over it; tabs stay reachable via Back.
+        if (layoutManager.tv && shouldStartLiveTv(params, isViewRestored)) {
+            loading.show();
+            startLiveTv(ApiClient).catch(() => false).finally(() => loading.hide());
         }
 
         inputManager.on(window, onInputCommand);

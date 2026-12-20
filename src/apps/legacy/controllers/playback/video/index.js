@@ -34,6 +34,7 @@ import LibraryMenu from 'scripts/libraryMenu';
 import { setBackdropTransparency, TRANSPARENCY_LEVEL } from 'components/backdrop/backdrop';
 import { pluginManager } from 'components/pluginManager';
 import openFloatingGuide from 'components/guide/floatingGuide';
+import { takeStartupGuide } from 'components/guide/liveStartup';
 
 function getOpenedDialog() {
     return document.querySelector('.dialogContainer .dialog.opened');
@@ -49,9 +50,10 @@ export default function (view) {
         floatingGuide?.close();
     }
 
-    function showFloatingGuide() {
+    // automatic: opened by Live TV startup, so it closes itself unless used.
+    function showFloatingGuide(automatic) {
         if (floatingGuide) {
-            closeFloatingGuide(true);
+            if (automatic !== true) closeFloatingGuide(true);
             return;
         }
         if (currentItem?.Type !== 'TvChannel' || !currentPlayer?.isLocalPlayer || getOpenedDialog()) return;
@@ -62,11 +64,12 @@ export default function (view) {
         floatingGuide = openFloatingGuide({
             apiClient: ServerConnections.getApiClient(item.ServerId),
             channelId: item.Id,
+            autoCloseMs: automatic === true ? 10000 : 0,
             onTune: id => playbackManager.play({ ids: [id], serverId: item.ServerId }),
-            onClose: () => {
+            onClose: info => {
                 floatingGuide = null;
                 floatingGuideItemId = null;
-                if (restoreGuideFocus) showOsd(view.querySelector('.btnFloatingGuide'));
+                if (restoreGuideFocus && !info?.automatic) showOsd(view.querySelector('.btnFloatingGuide'));
             }
         });
     }
@@ -222,6 +225,11 @@ export default function (view) {
 
         if (floatingGuide && item?.Id !== floatingGuideItemId) closeFloatingGuide(false);
         view.querySelector('.btnFloatingGuide').classList.toggle('hide', item?.Type !== 'TvChannel' || !player?.isLocalPlayer);
+        if (item?.Type === 'TvChannel' && player?.isLocalPlayer && !floatingGuide && takeStartupGuide(item.Id)) {
+            setTimeout(() => {
+                if (currentItem?.Id === item.Id) showFloatingGuide(true);
+            }, 0);
+        }
         currentItem = item;
         if (!item) {
             updateRecordingButton(null);
@@ -1824,7 +1832,7 @@ export default function (view) {
         playbackManager.toggleAirPlay(currentPlayer);
     });
     view.querySelector('.btnVideoOsdSettings').addEventListener('click', onSettingsButtonClick);
-    view.querySelector('.btnFloatingGuide').addEventListener('click', showFloatingGuide);
+    view.querySelector('.btnFloatingGuide').addEventListener('click', () => showFloatingGuide());
     view.addEventListener('viewhide', function () {
         clearHideAnimationEventListeners(headerElement);
         headerElement.classList.remove('hide');
