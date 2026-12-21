@@ -1,22 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-interface GuideOptions {
-    element: HTMLElement;
-    serverId: string;
-    floatingOverlay: boolean;
-    preservePositionOnRefresh: boolean;
-    onStatus: (message: string) => void;
-    onRender: (result: { date: Date; durationMs: number; programGrid: HTMLElement; timeslotHeaders: HTMLElement; channels: object[] }) => void;
-    onProgramFocus: (program: { StartDate: string; EndDate: string; Name: string; Overview?: string }) => void;
-    onChannelSelect: (id: string) => void;
-    onProgramSelect: (program: { ChannelId: string; StartDate: string; EndDate: string; Name: string; Overview?: string }, isCurrent: boolean) => void;
-}
-
-const guideHarness = vi.hoisted(() => ({
-    options: [] as GuideOptions[],
-    destroyCalls: 0
-}));
-
 vi.mock('../dialogHelper/dialogHelper', () => ({ default: {
     createDialog: () => {
         const dialog = document.createElement('div');
@@ -39,45 +22,63 @@ vi.mock('../../scripts/inputManager', () => ({ default: {
     on: (element: HTMLElement, handler: EventListener) => element.addEventListener('command', handler),
     off: (element: HTMLElement, handler: EventListener) => element.removeEventListener('command', handler)
 } }));
-vi.mock('./guide', () => ({ default: class {
-    constructor(options: GuideOptions) {
-        guideHarness.options.push(options);
-    }
-
-    destroy() {
-        guideHarness.destroyCalls++;
-    }
+vi.mock('../../scripts/datetime', () => ({ default: {
+    getDisplayTime: (date: Date) => date.toISOString().slice(11, 16)
 } }));
 
 import openFloatingGuide from './floatingGuide';
 
+interface Channel { Id: string; Name: string; ChannelNumber: string; ImageTags?: { Primary: string } }
+interface Program { Id: string; ChannelId: string; Name: string; StartDate: string; EndDate: string; Overview?: string }
+
 describe('floating playback guide', () => {
     let close: (() => void) | undefined;
     const now = Date.parse('2026-10-29T00:10:00Z');
-    const flush = async () => {
+    const at = (minutes: number) => new Date(now + minutes * 60000).toISOString();
+    const channels: Channel[] = [
+        { Id: 'ten', Name: 'Ten', ChannelNumber: '10' },
+        { Id: 'two', Name: 'Two', ChannelNumber: '2', ImageTags: { Primary: 'tag' } },
+        { Id: 'one', Name: 'One', ChannelNumber: '1' },
+        { Id: 'three', Name: 'Three', ChannelNumber: '3' }
+    ];
+    const schedule: Program[] = channels.flatMap(channel => [
+        { Id: channel.Id + '-now', ChannelId: channel.Id, Name: channel.Name + ' now', StartDate: at(-10), EndDate: at(20), Overview: channel.Name + ' overview' },
+        { Id: channel.Id + '-next', ChannelId: channel.Id, Name: channel.Name + ' next', StartDate: at(20), EndDate: at(80) }
+    ]);
+    const settle = async () => {
+        for (let i = 0; i < 20; i++) await Promise.resolve();
         vi.advanceTimersToNextFrame();
-        await Promise.resolve();
-        await Promise.resolve();
+        for (let i = 0; i < 20; i++) await Promise.resolve();
     };
     const api = () => ({
         getCurrentUserId: vi.fn(() => 'owner'),
-        serverId: vi.fn(() => 'server')
+        serverId: vi.fn(() => 'server'),
+        getScaledImageUrl: vi.fn((id: string) => '/logo/' + id),
+        getLiveTvChannels: vi.fn(async () => ({ Items: channels })),
+        getLiveTvPrograms: vi.fn(async (query: { ChannelIds: string }) => ({
+            Items: schedule.filter(program => query.ChannelIds.split(',').includes(program.ChannelId))
+        }))
     });
-    const open = (client = api(), onTune = vi.fn().mockResolvedValue(undefined)) => {
+    const open = async (extra: Record<string, unknown> = {}) => {
+        const client = api();
+        const onTune = vi.fn().mockResolvedValue(undefined);
         const onClose = vi.fn();
-        const handle = openFloatingGuide({ apiClient: client, channelId: 'one', onTune, onClose });
-        close = handle.close;
-        return { client, onTune, onClose, handle };
+        const onFullGuide = vi.fn();
+        close = openFloatingGuide({ apiClient: client, channelId: 'one', onTune, onClose, onFullGuide, ...extra }).close;
+        await settle();
+        return { client, onTune, onClose, onFullGuide };
     };
-    const options = () => {
-        const guideOptions = guideHarness.options[0];
-        if (!guideOptions) throw new Error('Native guide has not mounted');
-        return guideOptions;
+    const key = (name: string, keyCode = 0) => {
+        const event = new KeyboardEvent('keydown', { key: name, keyCode, bubbles: true, cancelable: true });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+        return event;
     };
+    const shown = () => document.querySelector('.floatingGuideChannel .floatingGuideNumber')?.textContent;
+    const focusedTile = () => document.activeElement?.closest('.floatingGuideProgram') as HTMLElement | null;
 
     beforeEach(() => {
-        guideHarness.options.length = 0;
-        guideHarness.destroyCalls = 0;
+        delete (window as { LiveTvCategories?: unknown }).LiveTvCategories;
+        delete (window as { ManualGuideRecording?: unknown }).ManualGuideRecording;
         vi.useFakeTimers();
         vi.setSystemTime(now);
     });
@@ -88,19 +89,121 @@ describe('floating playback guide', () => {
         vi.useRealTimers();
     });
 
-    it('mounts the native guide before the dialog closes without changing the stream', () => {
-        const { onTune } = open();
-        expect(options().element.closest('.floatingLiveGuide')).not.toBeNull();
-        expect(options().serverId).toBe('server');
-        expect(options().floatingOverlay).toBe(true);
-        expect(options().preservePositionOnRefresh).toBe(true);
+    it('opens on the playing channel with Full guide to the left and the current programme focused', async () => {
+        const { onTune } = await open();
+        expect(shown()).toBe('1');
+        expect(document.querySelector('.floatingGuideSide [data-action="fullguide"]')).not.toBeNull();
+        expect(focusedTile()?.classList.contains('floatingGuideProgram-now')).toBe(true);
+        expect(focusedTile()?.textContent).toContain('One now');
+        expect(document.querySelector('.floatingGuideChannel')?.textContent).toContain('One next');
+        expect(document.querySelector('.floatingGuideDetail')?.textContent).toContain('One overview');
         expect(onTune).not.toHaveBeenCalled();
     });
 
+    it('steps through channels in static channel-number order and wraps around', async () => {
+        await open();
+        const order = [shown()];
+        for (let i = 0; i < 4; i++) {
+            expect(key('ArrowDown').defaultPrevented).toBe(true);
+            await settle();
+            order.push(shown());
+        }
+        expect(order).toEqual(['1', '2', '3', '10', '1']);
+        key('ArrowUp');
+        await settle();
+        expect(shown()).toBe('10');
+        key('', 428);
+        await settle();
+        expect(shown()).toBe('1');
+        key('', 427);
+        await settle();
+        expect(shown()).toBe('10');
+    });
+
+    it('uses the shared category order when it is available', async () => {
+        (window as { LiveTvCategories?: unknown }).LiveTvCategories = {
+            orderChannels: async (list: Channel[]) => [...list.filter(c => c.Id === 'three'), ...list.filter(c => c.Id !== 'three')]
+        };
+        await open();
+        key('ArrowUp');
+        await settle();
+        expect(shown()).toBe('3');
+    });
+
+    it('keeps the programme column while changing channel', async () => {
+        await open();
+        key('ArrowRight');
+        expect(focusedTile()?.textContent).toContain('One next');
+        key('ArrowDown');
+        await settle();
+        expect(focusedTile()?.textContent).toContain('Two next');
+    });
+
+    it('tunes another channel from its current programme and closes', async () => {
+        const { onTune, onClose } = await open();
+        key('ArrowDown');
+        await settle();
+        focusedTile()?.click();
+        await settle();
+        expect(onTune).toHaveBeenCalledExactlyOnceWith('two');
+        expect(onClose).toHaveBeenCalledWith({ automatic: false, fullGuide: false });
+    });
+
+    it('activates the focused tile from the remote Enter key', async () => {
+        const { onTune } = await open();
+        key('ArrowDown');
+        await settle();
+        expect(key('Enter', 13).defaultPrevented).toBe(true);
+        await settle();
+        expect(onTune).toHaveBeenCalledExactlyOnceWith('two');
+    });
+
+    it('closes without restarting the stream when the playing channel is selected', async () => {
+        const { onTune, onClose } = await open();
+        focusedTile()?.click();
+        expect(onTune).not.toHaveBeenCalled();
+        expect(onClose).toHaveBeenCalled();
+    });
+
+    it('does not tune for scheduled programmes and exposes their details', async () => {
+        const { onTune } = await open();
+        key('ArrowRight');
+        focusedTile()?.click();
+        expect(onTune).not.toHaveBeenCalled();
+        expect(document.querySelector('.floatingGuideStatus')?.textContent).toContain('Starts at');
+        expect(document.querySelector('.floatingGuideDetail')?.textContent).toContain('One next');
+    });
+
+    it('moves Left from the first programme to Full guide, which opens the full Guide after closing', async () => {
+        const { onClose, onFullGuide } = await open();
+        key('ArrowLeft');
+        expect((document.activeElement as HTMLElement | null)?.dataset.action).toBe('fullguide');
+        key('ArrowRight');
+        expect(focusedTile()).not.toBeNull();
+        key('ArrowLeft');
+        (document.activeElement as HTMLElement).click();
+        expect(onClose).toHaveBeenCalledWith({ automatic: false, fullGuide: true });
+        expect(onFullGuide).toHaveBeenCalledOnce();
+        expect(onClose.mock.invocationCallOrder[0]).toBeLessThan(onFullGuide.mock.invocationCallOrder[0]);
+    });
+
+    it('offers manual recording only when the account is allowed to record', async () => {
+        const recording = { available: vi.fn(async () => true), open: vi.fn(async () => true) };
+        (window as { ManualGuideRecording?: unknown }).ManualGuideRecording = recording;
+        await open();
+        const button = document.querySelector<HTMLElement>('[data-action="record"]');
+        expect(button?.hidden).toBe(false);
+        button?.click();
+        await settle();
+        expect(recording.open).toHaveBeenCalledWith('one');
+        recording.available.mockResolvedValue(false);
+        close?.();
+        await open();
+        expect(document.querySelector<HTMLElement>('[data-action="record"]')?.hidden).toBe(true);
+    });
+
     it('closes an automatically opened guide after ten seconds without interaction', async () => {
-        const onClose = vi.fn();
-        close = openFloatingGuide({ apiClient: api(), channelId: 'one', onTune: vi.fn(), onClose, autoCloseMs: 10000 }).close;
-        await flush();
+        const { onClose } = await open({ autoCloseMs: 10000 });
         const hint = document.querySelector<HTMLElement>('.floatingGuideAutoClose');
         expect(hint?.hidden).toBe(false);
         expect(hint?.textContent).toContain('Closing in 10 s');
@@ -108,15 +211,12 @@ describe('floating playback guide', () => {
         expect(onClose).not.toHaveBeenCalled();
         expect(hint?.textContent).toContain('Closing in 1 s');
         vi.advanceTimersByTime(1000);
-        expect(onClose).toHaveBeenCalledWith({ automatic: true });
-        expect(guideHarness.destroyCalls).toBe(1);
+        expect(onClose).toHaveBeenCalledWith({ automatic: true, fullGuide: false });
         expect(document.querySelector('.floatingLiveGuide')).toBeNull();
     });
 
     it('keeps an automatically opened guide open after interaction', async () => {
-        const onClose = vi.fn();
-        close = openFloatingGuide({ apiClient: api(), channelId: 'one', onTune: vi.fn(), onClose, autoCloseMs: 10000 }).close;
-        await flush();
+        const { onClose } = await open({ autoCloseMs: 10000 });
         vi.advanceTimersByTime(4000);
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
         expect(document.querySelector<HTMLElement>('.floatingGuideAutoClose')?.hidden).toBe(true);
@@ -124,76 +224,17 @@ describe('floating playback guide', () => {
         expect(onClose).not.toHaveBeenCalled();
     });
 
-    it('leaves a manually opened guide open until it is closed', async () => {
-        const { onClose } = open();
-        await flush();
-        expect(document.querySelector<HTMLElement>('.floatingGuideAutoClose')?.hidden).toBe(true);
-        vi.advanceTimersByTime(120000);
-        expect(onClose).not.toHaveBeenCalled();
-    });
-
-    it('uses the native live-time range to maintain a current-time marker', async () => {
-        open();
-        await flush();
-        const programGrid = document.createElement('div');
-        programGrid.className = 'programGrid';
-        const timeslotHeaders = document.createElement('div');
-        timeslotHeaders.className = 'timeslotHeadersInner';
-        options().element.append(programGrid, timeslotHeaders);
-        options().onRender({
-            date: new Date(now - 60 * 60 * 1000),
-            durationMs: 24 * 60 * 60 * 1000,
-            programGrid,
-            timeslotHeaders,
-            channels: []
-        });
-        vi.advanceTimersByTime(15000);
-        expect(programGrid.querySelector<HTMLElement>('.guide-current-time-line')?.hidden).toBe(false);
-        expect(timeslotHeaders.querySelector<HTMLElement>('.guide-current-time-label')?.textContent).toBeTruthy();
-    });
-
-    it('routes explicit channel selection to the tuner and closes the overlay', async () => {
-        const { onTune, onClose } = open();
-        await flush();
-        options().onChannelSelect('two');
-        await flush();
-        expect(onTune).toHaveBeenCalledExactlyOnceWith('two');
-        expect(onClose).toHaveBeenCalledWith({ automatic: false });
-    });
-
-    it('does not tune for scheduled programmes and exposes their details', async () => {
-        const { onTune } = open();
-        await flush();
-        const scheduled = { ChannelId: 'two', StartDate: '2026-10-29T01:00:00Z', EndDate: '2026-10-29T02:00:00Z', Name: 'Scheduled programme', Overview: 'Programme detail' };
-        options().onProgramFocus({ ...scheduled, Overview: 'Programme detail' });
-        options().onProgramSelect(scheduled, false);
-        expect(document.querySelector('.floatingGuideDetail')?.textContent).toContain('Programme detail');
-        expect(document.querySelector('.floatingGuideStatus')?.textContent).toContain('scheduled');
-        expect(onTune).not.toHaveBeenCalled();
-    });
-
-    it('tunes only a selected current programme', async () => {
-        const { onTune } = open();
-        await flush();
-        options().onProgramSelect({ ChannelId: 'two', StartDate: '2026-10-29T00:00:00Z', EndDate: '2026-10-29T01:00:00Z', Name: 'Now' }, true);
-        await flush();
-        expect(onTune).toHaveBeenCalledExactlyOnceWith('two');
-    });
-
     it('closes on Back without restarting the current channel', async () => {
-        const { onTune, onClose } = open();
-        await flush();
+        const { onTune, onClose } = await open();
         const event = new CustomEvent('command', { detail: { command: 'back' }, bubbles: true, cancelable: true });
         document.activeElement?.dispatchEvent(event);
         expect(event.defaultPrevented).toBe(true);
         expect(onTune).not.toHaveBeenCalled();
-        expect(onClose).toHaveBeenCalledWith({ automatic: false });
-        expect(guideHarness.destroyCalls).toBe(1);
+        expect(onClose).toHaveBeenCalledWith({ automatic: false, fullGuide: false });
     });
 
     it('allows playback controls to pass through while the guide is open', async () => {
-        const { onTune } = open();
-        await flush();
+        const { onTune } = await open();
         for (const action of ['volumeup', 'volumedown', 'mute', 'playpause']) {
             const event = new CustomEvent('command', { detail: { command: action }, bubbles: true, cancelable: true });
             document.activeElement?.dispatchEvent(event);
@@ -202,10 +243,11 @@ describe('floating playback guide', () => {
         expect(onTune).not.toHaveBeenCalled();
     });
 
-    it('destroys the native guide exactly once even when both close events fire', async () => {
-        open();
-        await flush();
-        close?.();
-        expect(guideHarness.destroyCalls).toBe(1);
+    it('refreshes programmes that ended while the guide stayed open', async () => {
+        const { client } = await open();
+        const calls = client.getLiveTvPrograms.mock.calls.length;
+        vi.advanceTimersByTime(30 * 60000);
+        await settle();
+        expect(client.getLiveTvPrograms.mock.calls.length).toBeGreaterThan(calls);
     });
 });

@@ -73,10 +73,11 @@ export default function (view) {
             channelId: item.Id,
             autoCloseMs: automatic === true ? 10000 : 0,
             onTune: id => playbackManager.play({ ids: [id], serverId: item.ServerId }),
+            onFullGuide: () => appRouter.showGuide(),
             onClose: info => {
                 floatingGuide = null;
                 floatingGuideItemId = null;
-                if (restoreGuideFocus && !info?.automatic) showOsd(guideButton);
+                if (restoreGuideFocus && !info?.automatic && !info?.fullGuide) showOsd(guideButton);
             }
         });
     }

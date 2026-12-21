@@ -1,201 +1,311 @@
+// Samsung-style channel bar. Tizen's Chromium 76 has no flex `gap`, so spacing uses margins.
 .dialog.floatingLiveGuide {
     position: fixed !important;
     top: auto !important;
-    right: 2vw !important;
-    bottom: 2vh !important;
-    left: 2vw !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    width: 96vw !important;
+    width: 100vw !important;
     height: auto !important;
     max-width: none !important;
+    max-height: 32vh !important;
     min-height: 0;
     margin: 0 !important;
-    padding: 0.25em 0.6em;
+    padding: 1.6em 3.3vw 0.9em;
+    overflow: hidden;
     border: 0;
-    border-radius: var(--abyss-radius, 12px);
-    background: var(--jf-palette-background-default, #101010);
+    border-radius: 0;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, rgba(0, 0, 0, 0.78) 22%, rgba(0, 0, 0, 0.9) 100%);
     color: var(--jf-palette-text-primary, #f5f5f7);
-    box-shadow: 0 8px 36px rgba(0, 0, 0, 0.45);
+    box-shadow: none;
+    font-size: 0.78rem;
     text-align: left;
     transform: none !important;
 }
 
-.floatingGuideHeader {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: space-between;
-
-    h2 {
-        margin: 0 0.6em 0 0;
-        font-size: 1.25em;
-    }
-
-    button {
-        min-width: 44px;
-        min-height: 40px;
-        padding: 0.2em 0.7em;
-        border: 0;
-        border-radius: 50px;
-        background: transparent;
-        color: inherit;
-        font: inherit;
-    }
-}
-
 .floatingGuideAutoClose {
     flex-shrink: 0;
-    margin-top: 0.3em;
+    margin: 0 0 0.3em 10.2em;
     font-size: 0.85em;
     opacity: 0.75;
+
+    &[hidden] { display: none; }
 }
 
-.floatingGuideAutoClose[hidden] {
-    display: none;
+.floatingGuideBar {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    min-width: 0;
+}
+
+.floatingGuideSide {
+    display: flex;
+    flex: 0 0 8.6em;
+    flex-direction: column;
+    justify-content: center;
+    margin-right: 1.2em;
+}
+
+.floatingGuideSideButton {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 4.4em;
+    padding: 0.5em;
+    border: 0;
+    border-radius: 0.7em;
+    background: rgba(255, 255, 255, 0.12);
+    color: inherit;
+    font: inherit;
+    font-size: 0.9em;
+    font-weight: 600;
+    cursor: pointer;
+
+    & + & {
+        min-height: 3em;
+        margin-top: 0.5em;
+    }
+
+    .material-icons {
+        margin-bottom: 0.2em;
+        font-size: 1.7em;
+    }
+
+    &[data-action="record"] .material-icons { color: #e53935; }
+
+    &[hidden] { display: none; }
+
+    &:focus {
+        outline: none;
+        background: #fff;
+        color: #000;
+        transform: scale(1.04);
+    }
+}
+
+.floatingGuideChannels {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.floatingGuidePeek {
+    display: flex;
+    align-items: center;
+    height: 1.7em;
+    padding: 0 1em;
+    overflow: hidden;
+    font-size: 0.85em;
+    white-space: nowrap;
+    opacity: 0.55;
+    cursor: pointer;
+
+    &[hidden] {
+        display: flex;
+        visibility: hidden;
+    }
+}
+
+/* Peek labels are spaced individually: Chromium 76 has no flex gap. */
+.floatingGuidePeekName,
+.floatingGuidePeekProgram {
+    margin-left: 0.9em;
+}
+
+.floatingGuidePeekNumber {
+    min-width: 2.6em;
+    font-weight: 700;
+}
+
+.floatingGuidePeekProgram {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0.8;
+}
+
+.floatingGuideChannel {
+    display: flex;
+    align-items: stretch;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 5.6em;
+    margin: 0.25em 0;
+    padding: 0.55em;
+    border-radius: 0.9em;
+    background: rgba(38, 38, 42, 0.94);
+    box-shadow: 0 0.3em 1.4em rgba(0, 0, 0, 0.45);
+}
+
+.floatingGuideIdentity {
+    display: flex;
+    flex: 0 0 17em;
+    align-items: center;
+    min-width: 0;
+    margin-right: 0.7em;
+}
+
+.floatingGuideLogo {
+    display: flex;
+    flex: 0 0 6.2em;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    height: 4.2em;
+    padding: 0.35em;
+    overflow: hidden;
+    border-radius: 0.6em;
+    background: rgba(255, 255, 255, 0.08);
+    font-weight: 600;
+    text-align: center;
+
+    img {
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+    }
+}
+
+// Channels without a logo show their name inside the logo box, wrapped to fit.
+.floatingGuideLogoText {
+    display: -webkit-box;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 0.85em;
+    line-height: 1.2;
+    word-break: break-word;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+
+.floatingGuideIdentityText {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    margin-left: 0.7em;
+}
+
+.floatingGuideNumber {
+    font-size: 1.5em;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+// Long channel names wrap (up to three lines) instead of spilling out of the block.
+.floatingGuideName {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 0.92em;
+    line-height: 1.2;
+    word-break: break-word;
+    opacity: 0.85;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+
+.floatingGuideWatching {
+    margin-top: 0.2em;
+    color: var(--jf-palette-primary-main, #00a4dc);
+    font-size: 0.8em;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.floatingGuidePrograms {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.floatingGuideProgram {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 0.45em 0.8em;
+    border: 0;
+    border-radius: 0.6em;
+    background: rgba(255, 255, 255, 0.07);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    & + & { margin-left: 0.45em; }
+
+    &.floatingGuideProgram-now { flex-grow: 2; }
+
+    &:focus {
+        outline: none;
+        background: #fff;
+        color: #000;
+    }
+}
+
+.floatingGuideProgramTime,
+.floatingGuideProgramLeft {
+    overflow: hidden;
+    font-size: 0.8em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.8;
+}
+
+.floatingGuideProgramTitle {
+    margin: 0.15em 0;
+    overflow: hidden;
+    font-size: 1.05em;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.floatingGuideProgress {
+    display: block;
+    height: 0.22em;
+    margin: 0.2em 0;
+    overflow: hidden;
+    border-radius: 0.2em;
+    background: rgba(255, 255, 255, 0.22);
+
+    .floatingGuideProgressFill {
+        display: block;
+        height: 100%;
+        background: var(--jf-palette-primary-main, #00a4dc);
+    }
+}
+
+.floatingGuideProgram:focus .floatingGuideProgress {
+    background: rgba(0, 0, 0, 0.18);
 }
 
 .floatingGuideDetail {
     flex-shrink: 0;
-    margin: 0.25em 0;
+    margin: 0.2em 0 0 10.2em;
     overflow: hidden;
+    font-size: 0.85em;
     line-height: 1.35;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.85em;
+    opacity: 0.85;
 
     &:empty { display: none; }
-}
-
-.floatingGuideNative {
-    flex: 0 0 auto;
-    min-width: 0;
-    min-height: 0;
-    overflow: hidden;
-
-    .tvguide {
-        width: 100%;
-        height: 100%;
-        min-height: 0;
-        overflow: hidden;
-    }
-
-    .tvGuideHeader {
-        flex: 0 0 auto;
-        margin-bottom: 0;
-    }
-
-    .guideHeaderDateSelection {
-        display: flex;
-        align-items: center;
-        padding: 0.1em 0;
-    }
-
-    .guideDateTabs {
-        flex: 1 1 auto;
-        min-width: 0;
-    }
-
-    .manual-guide-toolbar-compact .manual-guide-record {
-        height: auto;
-        min-height: 0;
-        padding: 0.15em 0.7em;
-        font-size: 0.75em;
-        line-height: 1.2;
-    }
-
-    .guide-date-tab-button {
-        padding: 0.15em 0.6em;
-        font-size: 0.75em;
-        line-height: 1.2;
-    }
-
-    .timeslotHeaders {
-        font-size: 100%;
-    }
-
-    .guide-channelTimeslotHeader,
-    .timeslotHeader {
-        height: 1.4em;
-        line-height: 1.4em;
-    }
-
-    .guide-current-time-header {
-        padding-top: 0.9em;
-    }
-
-    .channelPrograms-tv,
-    .guide-channelHeaderCell-tv {
-        height: 2.5em;
-    }
-
-    .guideVerticalScroller {
-        box-sizing: border-box;
-        height: 5em;
-        max-height: 5em;
-        min-height: 0;
-        padding-bottom: 0;
-    }
-
-    .channelPrograms,
-    .timeslotHeadersInner {
-        width: 864vw;
-    }
-
-    .btnGuideViewSettings {
-        display: none !important;
-    }
-
-    .guide-current-time-line,
-    .guide-current-time-label {
-        position: absolute;
-        z-index: 8;
-        pointer-events: none;
-    }
-
-    .guide-current-time-line {
-        top: 0;
-        width: 2px;
-        background: #fff;
-        box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
-    }
-
-    .guide-current-time-label {
-        top: 0;
-        box-sizing: border-box;
-        height: 100%;
-        padding: 0 0.35em;
-        border-left: 2px solid #fff;
-        background: transparent;
-        color: #fff;
-        font-size: 0.65em;
-        line-height: 1.35;
-        white-space: nowrap;
-    }
-
-    .guide-current-time-line[hidden],
-    .guide-current-time-label[hidden] {
-        display: none;
-    }
 }
 
 .floatingGuideStatus {
     flex-shrink: 0;
-    margin-top: 0.4em;
-    font-size: 0.8em;
+    margin-left: 10.2em;
+    font-size: 0.85em;
 
     &:empty { display: none; }
-}
-
-.floatingGuideHeader button:focus {
-    border-color: #fff;
-    outline: 2px solid #00a4dc;
-    outline-offset: -4px;
-}
-
-@media (max-width: 800px) {
-    .floatingGuideHeader {
-        flex-wrap: wrap;
-    }
 }

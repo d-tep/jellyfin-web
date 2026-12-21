@@ -58,6 +58,29 @@ const BITMAP_SUBTITLE_ASPECT_MODES = ['stretch', 'contain', 'cover'];
  * @param {string} url - URL.
  * @returns {string} Resolved URL or `url` if resolving failed.
  */
+// Live TV channel logos stay at 70% of the screen while the stream starts; a video
+// poster always scales to fill the player, which made the logo oversized.
+function setStartupArtwork(videoElement, options) {
+    const container = videoElement.parentNode;
+    let logo = container?.querySelector('.htmlVideoChannelLogo');
+    if (options.item?.Type === 'TvChannel' && options.backdropUrl && container) {
+        videoElement.removeAttribute('poster');
+        if (!logo) {
+            logo = document.createElement('div');
+            logo.className = 'htmlVideoChannelLogo';
+            logo.setAttribute('aria-hidden', 'true');
+            container.appendChild(logo);
+        }
+        logo.style.backgroundImage = 'url("' + options.backdropUrl.replace(/"/g, '%22') + '")';
+        logo.classList.remove('htmlVideoChannelLogo-hidden');
+        const hideLogo = logo;
+        videoElement.addEventListener('playing', () => hideLogo.classList.add('htmlVideoChannelLogo-hidden'), { once: true });
+        return;
+    }
+    logo?.remove();
+    if (options.backdropUrl) videoElement.poster = options.backdropUrl;
+}
+
 function resolveUrl(url) {
     return new Promise((resolve) => {
         const xhr = new XMLHttpRequest();
@@ -1964,9 +1987,7 @@ export class HtmlVideoPlayer {
                 videoElement.addEventListener('click', this.onClick);
                 videoElement.addEventListener('dblclick', this.onDblClick);
                 videoElement.addEventListener('waiting', this.onWaiting);
-                if (options.backdropUrl) {
-                    videoElement.poster = options.backdropUrl;
-                }
+                setStartupArtwork(videoElement, options);
 
                 document.body.insertBefore(playerDlg, document.body.firstChild);
                 this.#videoDialog = playerDlg;
@@ -2010,10 +2031,7 @@ export class HtmlVideoPlayer {
             }
 
             const videoElement = dlg.querySelector('video');
-            if (options.backdropUrl) {
-                // update backdrop image
-                videoElement.poster = options.backdropUrl;
-            }
+            setStartupArtwork(videoElement, options);
 
             return Promise.resolve(videoElement);
         }

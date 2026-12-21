@@ -1,34 +1,106 @@
 import dialogHelper from '../dialogHelper/dialogHelper';
 import inputManager from '../../scripts/inputManager';
-import Guide from './guide';
+import datetime from '../../scripts/datetime';
 import './floatingGuide.scss';
 
-// Keep the native Guide mounted inside the player so its timeline, date
-// navigation, channel ordering and focus rules stay in sync with Jellyfin.
-export default function openFloatingGuide({ apiClient, channelId, onTune, onClose, autoCloseMs = 0 }) {
+const PROGRAM_TILES = 4;
+const PROGRAM_WINDOW_MS = 12 * 60 * 60 * 1000;
+const CACHE_MS = 5 * 60 * 1000;
+const PREFETCH_BEFORE = 2;
+const PREFETCH_AFTER = 4;
+const KEY_CHANNEL_UP = 427;
+const KEY_CHANNEL_DOWN = 428;
+
+function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+}
+
+function channelNumber(channel) {
+    const value = parseFloat(channel.ChannelNumber);
+    return Number.isFinite(value) ? value : Infinity;
+}
+
+// Static channel-number order (1, 2, 3…); the shared category helper then keeps the full Guide's category order.
+export async function orderGuideChannels(channels) {
+    const byNumber = channels
+        .map((channel, index) => ({ channel, index }))
+        .sort((a, b) => {
+            const left = channelNumber(a.channel);
+            const right = channelNumber(b.channel);
+            if (left !== right) return left < right ? -1 : 1;
+            return a.index - b.index;
+        })
+        .map(entry => entry.channel);
+    const categories = window.LiveTvCategories;
+    if (!categories?.orderChannels) return byNumber;
+    try {
+        const ordered = await categories.orderChannels(byNumber);
+        return Array.isArray(ordered) && ordered.length === byNumber.length ? ordered : byNumber;
+    } catch {
+        return byNumber;
+    }
+}
+
+function time(value) {
+    return datetime.getDisplayTime(new Date(value));
+}
+
+function remaining(program, now) {
+    const minutes = Math.max(1, Math.ceil((Date.parse(program.EndDate) - now) / 60000));
+    if (minutes < 60) return minutes + ' min left';
+    const hours = Math.floor(minutes / 60);
+    return hours + ' h' + (minutes % 60 ? ' ' + (minutes % 60) + ' min' : '') + ' left';
+}
+
+// Samsung-style channel bar: Full guide on the left, then one large block with the
+// focused channel's logo and programmes. Up/Down step through channels in number order.
+export default function openFloatingGuide({ apiClient, channelId, onTune, onClose, onFullGuide, autoCloseMs = 0 }) {
     const owner = apiClient.getCurrentUserId();
     const dialog = dialogHelper.createDialog({ enableHistory: false, autoFocus: false, scrollY: false });
     dialog.classList.add('dialog-fixedSize', 'floatingLiveGuide');
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');
     dialog.setAttribute('aria-label', 'Live TV guide');
-    dialog.innerHTML = '<div class="floatingGuideHeader"><h2>Live TV guide</h2><button type="button" data-action="close">Close</button></div><div class="floatingGuideAutoClose" role="status" hidden></div><div class="floatingGuideDetail" aria-live="polite"></div><div class="floatingGuideNative"></div><div class="floatingGuideStatus" role="status" aria-live="polite">Loading guide…</div>';
+    dialog.innerHTML = '<div class="floatingGuideAutoClose" role="status" hidden></div>'
+        + '<div class="floatingGuideBar">'
+        + '<div class="floatingGuideSide">'
+        + '<button type="button" class="floatingGuideSideButton" data-action="fullguide"><span class="material-icons" aria-hidden="true">grid_view</span><span>Full guide</span></button>'
+        + '<button type="button" class="floatingGuideSideButton" data-action="record" hidden><span class="material-icons" aria-hidden="true">fiber_manual_record</span><span>Record</span></button>'
+        + '</div>'
+        + '<div class="floatingGuideChannels">'
+        + '<div class="floatingGuidePeek" data-peek="-1" aria-hidden="true"></div>'
+        + '<div class="floatingGuideChannel" aria-live="polite"></div>'
+        + '<div class="floatingGuidePeek" data-peek="1" aria-hidden="true"></div>'
+        + '</div>'
+        + '</div>'
+        + '<div class="floatingGuideDetail" aria-live="polite"></div>'
+        + '<div class="floatingGuideStatus" role="status" aria-live="polite">Loading guide…</div>';
 
+    const block = dialog.querySelector('.floatingGuideChannel');
     const detail = dialog.querySelector('.floatingGuideDetail');
     const status = dialog.querySelector('.floatingGuideStatus');
     const autoClose = dialog.querySelector('.floatingGuideAutoClose');
+    const fullGuideButton = dialog.querySelector('[data-action="fullguide"]');
+    const recordButton = dialog.querySelector('[data-action="record"]');
     const interactions = ['keydown', 'pointerdown', 'touchstart', 'wheel', 'command'];
-    let guide;
+    const programs = new Map();
+    const pending = new Set();
+    let channels = [];
+    let index = -1;
+    let column = 0;
     let closed = false;
     let closing = false;
     let tuning = false;
-    let guideDestroyed = false;
+    let fullGuideRequested = false;
     let autoCloseTimer = 0;
     let autoCloseTick = 0;
-    let markerRange;
-    const markerTimer = setInterval(updateCurrentTimeMarker, 15000);
+    const refreshTimer = setInterval(() => renderChannel(true), 30000);
 
     const stillOwned = () => apiClient.getCurrentUserId() === owner;
+    const active = () => !closed && !closing && stillOwned();
     const close = () => {
         if (!closed && !closing) {
             closing = true;
@@ -45,8 +117,183 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         for (const name of interactions) document.removeEventListener(name, keepOpen, true);
     }
 
+    function currentChannel() {
+        return channels[index];
+    }
+
+    function cached(id, now = Date.now()) {
+        const entry = programs.get(id);
+        if (!entry || now - entry.loaded > CACHE_MS) return null;
+        // Drop programmes that ended while the overlay stayed open.
+        return entry.items.filter(program => Date.parse(program.EndDate) > now);
+    }
+
+    async function loadPrograms(around) {
+        const now = Date.now();
+        const ids = [];
+        for (let offset = -PREFETCH_BEFORE; offset <= PREFETCH_AFTER; offset++) {
+            const channel = channels[(around + offset + channels.length) % channels.length];
+            if (channel && !ids.includes(channel.Id) && !pending.has(channel.Id) && !cached(channel.Id, now)) ids.push(channel.Id);
+        }
+        if (!ids.length) return;
+        for (const id of ids) pending.add(id);
+        try {
+            const result = await apiClient.getLiveTvPrograms({
+                UserId: owner,
+                ChannelIds: ids.join(','),
+                MinEndDate: new Date(now).toISOString(),
+                MaxStartDate: new Date(now + PROGRAM_WINDOW_MS).toISOString(),
+                SortBy: 'StartDate',
+                EnableImages: false,
+                EnableTotalRecordCount: false,
+                EnableUserData: false
+            });
+            if (!active()) return;
+            const grouped = new Map(ids.map(id => [id, []]));
+            for (const program of result?.Items || []) grouped.get(program.ChannelId)?.push(program);
+            const loaded = Date.now();
+            for (const [id, items] of grouped) {
+                items.sort((a, b) => Date.parse(a.StartDate) - Date.parse(b.StartDate));
+                programs.set(id, { loaded, items });
+            }
+        } catch (error) {
+            console.error('Unable to load programmes for the playback guide', error);
+            if (active()) status.textContent = 'Programme information could not be loaded. Channels can still be changed.';
+        } finally {
+            for (const id of ids) pending.delete(id);
+        }
+        if (active() && ids.includes(currentChannel()?.Id)) renderChannel(true);
+    }
+
+    function logo(channel, className) {
+        const box = element('div', className);
+        const tag = channel.ImageTags?.Primary;
+        if (tag) {
+            const image = element('img');
+            image.alt = '';
+            image.src = apiClient.getScaledImageUrl(channel.Id, { type: 'Primary', maxHeight: 160, tag });
+            image.addEventListener('error', () => {
+                image.remove();
+                box.appendChild(element('span', 'floatingGuideLogoText', channel.Name || ''));
+            }, { once: true });
+            box.appendChild(image);
+        } else {
+            box.appendChild(element('span', 'floatingGuideLogoText', channel.Name || ''));
+        }
+        return box;
+    }
+
+    function renderPeek(peek, offset) {
+        peek.textContent = '';
+        const channel = channels.length > 2 || (channels.length === 2 && offset === 1) ? channels[(index + offset + channels.length) % channels.length] : null;
+        peek.hidden = !channel;
+        if (!channel) return;
+        peek.appendChild(element('span', 'floatingGuidePeekNumber', channel.ChannelNumber || ''));
+        peek.appendChild(element('span', 'floatingGuidePeekName', channel.Name || ''));
+        const now = cached(channel.Id)?.[0];
+        if (now && Date.parse(now.StartDate) <= Date.now()) peek.appendChild(element('span', 'floatingGuidePeekProgram', now.Name || ''));
+    }
+
+    function programTile(program, position, now) {
+        const tile = element('button', 'floatingGuideProgram');
+        tile.type = 'button';
+        tile.dataset.index = String(position);
+        if (!program) {
+            tile.classList.add('floatingGuideProgram-now');
+            tile.appendChild(element('span', 'floatingGuideProgramTime', 'Live'));
+            tile.appendChild(element('span', 'floatingGuideProgramTitle', 'No guide information'));
+            return tile;
+        }
+        const airing = Date.parse(program.StartDate) <= now;
+        if (airing) tile.classList.add('floatingGuideProgram-now');
+        tile.appendChild(element('span', 'floatingGuideProgramTime', (airing ? 'Now · ' : '') + time(program.StartDate) + ' – ' + time(program.EndDate)));
+        tile.appendChild(element('span', 'floatingGuideProgramTitle', program.Name || 'Untitled programme'));
+        if (airing) {
+            const start = Date.parse(program.StartDate);
+            const span = Math.max(1, Date.parse(program.EndDate) - start);
+            const progress = element('span', 'floatingGuideProgress');
+            const fill = element('span', 'floatingGuideProgressFill');
+            fill.style.width = Math.min(100, Math.max(0, (now - start) / span * 100)) + '%';
+            progress.appendChild(fill);
+            tile.appendChild(progress);
+            tile.appendChild(element('span', 'floatingGuideProgramLeft', remaining(program, now)));
+        }
+        return tile;
+    }
+
+    function visiblePrograms() {
+        const channel = currentChannel();
+        if (!channel) return [];
+        const items = cached(channel.Id);
+        if (!items) return null;
+        return items.slice(0, PROGRAM_TILES);
+    }
+
+    function describe(program) {
+        if (!program) {
+            detail.textContent = '';
+            return;
+        }
+        detail.textContent = [time(program.StartDate) + ' – ' + time(program.EndDate), program.Name, program.Overview].filter(Boolean).join(' · ');
+    }
+
+    function renderChannel(keepFocus) {
+        if (!active()) return;
+        const channel = currentChannel();
+        if (!channel) return;
+        const now = Date.now();
+        const focusInBlock = block.contains(document.activeElement);
+        block.textContent = '';
+        block.classList.toggle('floatingGuideChannel-current', channel.Id === channelId);
+        const identity = element('div', 'floatingGuideIdentity');
+        identity.appendChild(logo(channel, 'floatingGuideLogo'));
+        const label = element('div', 'floatingGuideIdentityText');
+        label.appendChild(element('span', 'floatingGuideNumber', channel.ChannelNumber || ''));
+        label.appendChild(element('span', 'floatingGuideName', channel.Name || ''));
+        if (channel.Id === channelId) label.appendChild(element('span', 'floatingGuideWatching', 'Watching'));
+        identity.appendChild(label);
+        block.appendChild(identity);
+        const list = element('div', 'floatingGuidePrograms');
+        const items = visiblePrograms();
+        if (items === null) {
+            const placeholder = programTile(null, 0, now);
+            placeholder.querySelector('.floatingGuideProgramTitle').textContent = 'Loading programmes…';
+            list.appendChild(placeholder);
+            void loadPrograms(index);
+        } else if (!items.length || Date.parse(items[0].StartDate) > now) {
+            list.appendChild(programTile(null, 0, now));
+            items.slice(0, PROGRAM_TILES - 1).forEach((program, position) => {
+                list.appendChild(programTile(program, position + 1, now));
+            });
+        } else {
+            items.forEach((program, position) => {
+                list.appendChild(programTile(program, position, now));
+            });
+        }
+        block.appendChild(list);
+        for (const peek of dialog.querySelectorAll('.floatingGuidePeek')) renderPeek(peek, Number(peek.dataset.peek));
+        const tiles = list.querySelectorAll('.floatingGuideProgram');
+        column = Math.min(column, tiles.length - 1);
+        if (!keepFocus || focusInBlock) tiles[column]?.focus();
+        describe(programAt(column));
+    }
+
+    function programAt(position) {
+        const items = visiblePrograms();
+        if (!items) return null;
+        const now = Date.now();
+        const offset = !items.length || Date.parse(items[0].StartDate) > now ? 1 : 0;
+        return items[position - offset] || null;
+    }
+
+    function step(delta) {
+        if (!channels.length) return;
+        index = (index + delta + channels.length) % channels.length;
+        renderChannel(false);
+    }
+
     async function tune(id) {
-        if (!id || tuning || closed || closing || !stillOwned()) return;
+        if (!id || tuning || !active()) return;
         if (id === channelId) {
             close();
             return;
@@ -63,100 +310,93 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         }
     }
 
-    function displayProgram(program) {
-        if (!program) return;
-        const start = new Date(program.StartDate).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        const end = new Date(program.EndDate).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        detail.textContent = [start + '–' + end, program.Name, program.Overview].filter(Boolean).join(' · ');
+    function selectProgram(position) {
+        const channel = currentChannel();
+        if (!channel) return;
+        const program = programAt(position);
+        if (!program || Date.parse(program.StartDate) <= Date.now()) {
+            void tune(channel.Id);
+            return;
+        }
+        describe(program);
+        status.textContent = 'Starts at ' + time(program.StartDate) + '. Select the current programme to watch ' + (channel.Name || 'this channel') + '.';
     }
 
-    function updateCurrentTimeMarker() {
-        const grid = dialog.querySelector('.programGrid');
-        const header = dialog.querySelector('.timeslotHeadersInner');
-        if (!grid || !header || !markerRange) return;
-        let line = grid.querySelector(':scope > .guide-current-time-line');
-        if (!line) {
-            line = document.createElement('div');
-            line.className = 'guide-current-time-line';
-            line.setAttribute('aria-hidden', 'true');
-            grid.appendChild(line);
-        }
-        let label = header.querySelector(':scope > .guide-current-time-label');
-        if (!label) {
-            label = document.createElement('div');
-            label.className = 'guide-current-time-label';
-            label.setAttribute('aria-hidden', 'true');
-            header.appendChild(label);
-        }
-        const now = Date.now();
-        const visible = now >= markerRange.start && now < markerRange.end;
-        line.hidden = label.hidden = !visible;
-        if (!visible) return;
-        const x = grid.scrollWidth * (now - markerRange.start) / (markerRange.end - markerRange.start);
-        line.style.left = x + 'px';
-        line.style.height = Math.max(grid.scrollHeight, grid.clientHeight) + 'px';
-        label.style.left = x + 'px';
-        label.textContent = new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    function openFullGuide() {
+        if (!active()) return;
+        fullGuideRequested = true;
+        close();
     }
 
-    function initializeGuide() {
-        if (closed || !stillOwned()) {
+    async function openRecording() {
+        const recording = window.ManualGuideRecording;
+        if (!recording || !active()) return;
+        keepOpen();
+        const opened = await recording.open(currentChannel()?.Id).catch(() => false);
+        if (!opened && active()) status.textContent = 'Recording is not available for this account.';
+    }
+
+    function focusSide(button) {
+        if (button && !button.hidden) button.focus();
+    }
+
+    function onKeyDown(event) {
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
+        // Older Samsung WebViews expose their Back and channel keys only as keyCode.
+        const code = event.keyCode;
+        if (['Escape', 'GoBack', 'BrowserBack', 'Backspace'].includes(event.key) || code === 10009 || event.key === 'g' || event.key === 'G') {
+            event.preventDefault();
+            event.stopPropagation();
             close();
             return;
         }
-        guide = new Guide({
-            element: dialog.querySelector('.floatingGuideNative'),
-            serverId: apiClient.serverId(),
-            floatingOverlay: true,
-            preservePositionOnRefresh: true,
-            onStatus: message => {
-                if (!stillOwned()) {
-                    close();
-                    return;
-                }
-                status.textContent = message;
-            },
-            onRender: ({ date, durationMs }) => {
-                if (!stillOwned()) {
-                    close();
-                    return;
-                }
-                markerRange = { start: date.getTime(), end: date.getTime() + durationMs };
-                updateCurrentTimeMarker();
-            },
-            onProgramFocus: program => {
-                if (!stillOwned()) {
-                    close();
-                    return;
-                }
-                displayProgram(program);
-            },
-            onChannelSelect: id => {
-                if (!stillOwned()) {
-                    close();
-                    return;
-                }
-                void tune(id);
-            },
-            onProgramSelect: (program, isCurrent) => {
-                if (!stillOwned()) {
-                    close();
-                    return;
-                }
-                if (isCurrent) {
-                    void tune(program?.ChannelId);
-                } else {
-                    displayProgram(program);
-                    status.textContent = 'This programme is scheduled. Select a channel name to watch the live stream.';
+        const target = document.activeElement;
+        const inSide = !!target?.closest?.('.floatingGuideSide');
+        const tile = target?.closest?.('.floatingGuideProgram');
+        let handled = true;
+        if (code === KEY_CHANNEL_UP || event.key === 'ChannelUp' || event.key === 'PageUp') {
+            step(-1);
+        } else if (code === KEY_CHANNEL_DOWN || event.key === 'ChannelDown' || event.key === 'PageDown') {
+            step(1);
+        } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            const delta = event.key === 'ArrowUp' ? -1 : 1;
+            if (inSide) {
+                const buttons = Array.from(dialog.querySelectorAll('.floatingGuideSideButton')).filter(button => !button.hidden);
+                const next = buttons[buttons.indexOf(target) + delta];
+                if (next) next.focus();
+            } else {
+                step(delta);
+            }
+        } else if (event.key === 'ArrowLeft') {
+            if (inSide) {
+                // Already at the left edge.
+            } else if (!tile || Number(tile.dataset.index) === 0) {
+                focusSide(fullGuideButton);
+            } else {
+                column = Number(tile.dataset.index) - 1;
+                block.querySelector(`.floatingGuideProgram[data-index="${column}"]`)?.focus();
+                describe(programAt(column));
+            }
+        } else if (event.key === 'ArrowRight') {
+            if (inSide || !tile) {
+                block.querySelector(`.floatingGuideProgram[data-index="${column}"]`)?.focus();
+            } else {
+                const next = block.querySelector(`.floatingGuideProgram[data-index="${Number(tile.dataset.index) + 1}"]`);
+                if (next) {
+                    column = Number(tile.dataset.index) + 1;
+                    next.focus();
+                    describe(programAt(column));
                 }
             }
-        });
-    }
-
-    function destroyGuide() {
-        if (guide && !guideDestroyed) {
-            guideDestroyed = true;
-            guide.destroy();
+        } else if ((event.key === 'Enter' || code === 13) && target instanceof HTMLButtonElement && dialog.contains(target)) {
+            // Activate explicitly: some remotes send only keydown, and preventDefault stops a second native click.
+            target.click();
+        } else {
+            handled = false;
+        }
+        if (handled) {
+            event.preventDefault();
+            event.stopPropagation();
         }
     }
 
@@ -167,39 +407,54 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
             event.preventDefault();
             event.stopImmediatePropagation();
             close();
+        } else if (action === 'channelup' || action === 'channeldown') {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            step(action === 'channelup' ? -1 : 1);
         }
     }
 
-    dialog.addEventListener('keydown', event => {
-        if (event.ctrlKey || event.altKey || event.metaKey) return;
-        // Older Samsung WebViews expose their Back key only as keyCode.
-        // eslint-disable-next-line @typescript-eslint/no-deprecated
-        if (['Escape', 'GoBack', 'BrowserBack', 'Backspace'].includes(event.key) || event.keyCode === 10009 || event.key === 'g' || event.key === 'G') {
-            event.preventDefault();
-            event.stopPropagation();
-            close();
+    dialog.addEventListener('keydown', onKeyDown);
+    dialog.addEventListener('click', event => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const action = target.closest('[data-action]')?.getAttribute('data-action');
+        const tile = target.closest('.floatingGuideProgram');
+        const peek = target.closest('.floatingGuidePeek');
+        if (!action && !tile && !peek) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (action === 'fullguide') {
+            openFullGuide();
+        } else if (action === 'record') {
+            void openRecording();
+        } else if (tile) {
+            column = Number(tile.dataset.index);
+            selectProgram(column);
+        } else {
+            step(Number(peek.dataset.peek));
         }
     });
-    dialog.addEventListener('click', event => {
-        const button = event.target.closest('button[data-action="close"]');
-        if (button) {
-            event.preventDefault();
-            event.stopPropagation();
-            close();
+    dialog.addEventListener('focusin', event => {
+        const tile = event.target instanceof Element ? event.target.closest('.floatingGuideProgram') : null;
+        if (tile) {
+            column = Number(tile.dataset.index);
+            describe(programAt(column));
         }
     });
     dialog.addEventListener('closing', () => {
         keepOpen();
         closing = true;
-        clearInterval(markerTimer);
-        destroyGuide();
+        clearInterval(refreshTimer);
     });
     dialog.addEventListener('close', () => {
         keepOpen();
         closed = true;
-        destroyGuide();
+        clearInterval(refreshTimer);
         inputManager.off(dialog, onCommand);
-        onClose?.({ automatic: dialog.dataset.autoClosed === 'true' });
+        onClose?.({ automatic: dialog.dataset.autoClosed === 'true', fullGuide: fullGuideRequested });
+        // Navigate only after the dialog is gone so the full Guide gets focus.
+        if (fullGuideRequested && stillOwned()) onFullGuide?.();
     }, { once: true });
 
     if (autoCloseMs > 0) {
@@ -219,23 +474,54 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
     }
 
     inputManager.on(dialog, onCommand);
-    function showLoadError(error) {
-        console.error('Unable to open the playback guide', error);
-        if (!closed && !closing) status.textContent = 'Could not load the guide. Close it and try again.';
+
+    async function initialize() {
+        try {
+            const result = await apiClient.getLiveTvChannels({
+                UserId: owner,
+                EnableImageTypes: 'Primary',
+                EnableUserData: false,
+                AddCurrentProgram: false,
+                Limit: 1000
+            });
+            if (!active()) {
+                if (!stillOwned()) close();
+                return;
+            }
+            channels = await orderGuideChannels(result?.Items || []);
+            if (!active()) return;
+            if (!channels.length) {
+                status.textContent = 'No Live TV channels are available for this account.';
+                fullGuideButton.focus();
+                return;
+            }
+            index = Math.max(0, channels.findIndex(channel => channel.Id === channelId));
+            status.textContent = '';
+            renderChannel(false);
+        } catch (error) {
+            console.error('Unable to open the playback guide', error);
+            if (active()) {
+                status.textContent = 'Could not load the guide. Close it and try again.';
+                fullGuideButton.focus();
+            }
+        }
+        const recording = window.ManualGuideRecording;
+        if (recording && active()) {
+            const allowed = await recording.available().catch(() => false);
+            if (active()) recordButton.hidden = !allowed;
+        }
     }
 
     dialog.addEventListener('open', () => {
         if (closing || closed) return;
         if (dialog.backdrop) dialog.backdrop.style.background = 'transparent';
-        try {
-            initializeGuide();
-        } catch (error) {
-            showLoadError(error);
-        }
+        void initialize();
     }, { once: true });
-    void dialogHelper.open(dialog).catch(showLoadError);
+    void dialogHelper.open(dialog).catch(error => {
+        console.error('Unable to open the playback guide', error);
+    });
     requestAnimationFrame(() => {
-        if (!closing && !closed) dialog.querySelector('[data-action="close"]').focus();
+        if (!closing && !closed && !dialog.contains(document.activeElement)) fullGuideButton.focus();
     });
     return { close };
 }
