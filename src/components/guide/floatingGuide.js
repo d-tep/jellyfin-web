@@ -372,6 +372,11 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         status.textContent = program.TimerId ? 'Cancelling recording…' : 'Scheduling recording…';
         try {
             if (program.TimerId) {
+                if (program.TimerId === 'scheduled') {
+                    const updated = await apiClient.getItem(owner, program.Id);
+                    if (!updated?.TimerId) throw new Error('Timer not found for programme ' + program.Id);
+                    program.TimerId = updated.TimerId;
+                }
                 await apiClient.cancelLiveTvTimer(program.TimerId);
                 delete program.TimerId;
                 if (active()) flashStatus('Recording cancelled');
@@ -406,8 +411,8 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         const channel = currentChannel();
         const airing = programAt(0);
         if (airing && Date.parse(airing.StartDate) <= Date.now()) {
-            if (airing.TimerId || airing.SeriesTimerId) flashStatus('Already recording ' + (airing.Name || 'this programme'));
-            else void toggleRecording(airing, true, channel);
+            // Record toggles: it cancels a one-off recording already running on the shown channel.
+            void toggleRecording(airing, true, channel);
             return;
         }
         const opened = await recording.open(channel?.Id).catch(() => false);
