@@ -275,6 +275,7 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         label.appendChild(element('span', 'floatingGuideNumber', channel.ChannelNumber || ''));
         label.appendChild(element('span', 'floatingGuideName', channel.Name || ''));
         if (channel.Id === channelId) label.appendChild(element('span', 'floatingGuideWatching', 'Watching'));
+        recordButton.setAttribute('aria-label', 'Record on ' + (channel.Name || 'this channel'));
         identity.appendChild(label);
         block.appendChild(identity);
         const list = element('div', 'floatingGuidePrograms');
@@ -359,7 +360,7 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
     }
 
     // Schedules a one-off recording for the programme, or cancels its existing one.
-    async function toggleRecording(program, airing) {
+    async function toggleRecording(program, airing, channel) {
         if (recordingBusy || !active()) return;
         keepOpen();
         if (program.SeriesTimerId && !program.TimerId) {
@@ -379,7 +380,8 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
                 await apiClient.createLiveTvTimer(defaults);
                 const updated = await apiClient.getItem(owner, program.Id).catch(() => null);
                 program.TimerId = updated?.TimerId || 'scheduled';
-                if (active()) flashStatus(airing ? 'Recording ' + (program.Name || 'programme') : 'Recording scheduled');
+                const where = channel && channel.Id !== channelId ? ' on ' + (channel.Name || 'this channel') : '';
+                if (active()) flashStatus(airing ? 'Recording ' + (program.Name || 'programme') + where : 'Recording scheduled');
             }
             if (active()) renderChannel(true);
         } catch (error) {
@@ -400,13 +402,15 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         const recording = window.ManualGuideRecording;
         if (!recording || !active()) return;
         keepOpen();
+        // Record the channel shown in the bar, which may differ from the one playing.
+        const channel = currentChannel();
         const airing = programAt(0);
         if (airing && Date.parse(airing.StartDate) <= Date.now()) {
             if (airing.TimerId || airing.SeriesTimerId) flashStatus('Already recording ' + (airing.Name || 'this programme'));
-            else void toggleRecording(airing, true);
+            else void toggleRecording(airing, true, channel);
             return;
         }
-        const opened = await recording.open(currentChannel()?.Id).catch(() => false);
+        const opened = await recording.open(channel?.Id).catch(() => false);
         if (!opened && active()) status.textContent = 'Recording is not available for this account.';
     }
 
