@@ -141,7 +141,11 @@ function Guide(options) {
     // 30 mins
     const cellCurationMinutes = 30;
     const cellDurationMs = cellCurationMinutes * 60 * 1000;
-    const msPerDay = 86400000;
+    function getTimelineDurationMs(date) {
+        const nextDay = new Date(date.getTime());
+        nextDay.setDate(nextDay.getDate() + 1);
+        return nextDay.getTime() - date.getTime();
+    }
 
     let currentDate;
     let currentStartIndex = 0;
@@ -149,9 +153,23 @@ function Guide(options) {
     let autoRefreshInterval;
     let programCells;
     let lastFocusDirection;
+    let requestGeneration = 0;
+    let destroyed = false;
+    let refreshPosition;
 
     self.refresh = function () {
-        currentDate = null;
+        if (options.preservePositionOnRefresh) {
+            const active = document.activeElement;
+            const row = active?.closest('.channelPrograms');
+            refreshPosition = {
+                scrollLeft: programGrid?.scrollLeft || 0,
+                scrollTop: guideContext.querySelector('.guideVerticalScroller')?.scrollTop || 0,
+                channelId: row?.getAttribute('data-channelid') || null,
+                programId: active?.getAttribute?.('data-id') || null
+            };
+        } else {
+            currentDate = null;
+        }
         reloadPage(options.element);
         restartAutoRefresh();
     };
@@ -169,6 +187,8 @@ function Guide(options) {
     };
 
     self.destroy = function () {
+        destroyed = true;
+        requestGeneration++;
         stopAutoRefresh();
 
         if (self._wsUnsubscribers) {
@@ -213,14 +233,15 @@ function Guide(options) {
     }
 
     function showLoading() {
-        loading.show();
+        if (!options.floatingOverlay) loading.show();
+        options.onStatus?.('Loading guide…');
     }
 
     function hideLoading() {
-        loading.hide();
+        if (!options.floatingOverlay) loading.hide();
     }
 
-    function reloadGuide(context, newStartDate, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs, focusProgramOnRender) {
+    function reloadGuide(context, newStartDate, scrollToTime, focusToTime, focusProgramOnRender, request) {
         const apiClient = ServerConnections.getApiClient(options.serverId);
 
         const channelQuery = {
@@ -273,20 +294,16 @@ function Guide(options) {
             }
         }
 
-        if (userSettings.get('livetv-channelorder') === 'DatePlayed') {
-            channelQuery.SortBy = 'DatePlayed';
-            channelQuery.SortOrder = 'Descending';
-        } else {
-            channelQuery.SortBy = null;
-            channelQuery.SortOrder = null;
-        }
+        // Channels keep a fixed order; "Recently watched" reshuffled the Guide after every tune.
+        channelQuery.SortBy = null;
+        channelQuery.SortOrder = null;
 
         let date = newStartDate;
         // Add one second to avoid getting programs that are just ending
         date = new Date(date.getTime() + 1000);
 
         // Subtract to avoid getting programs that are starting when the grid ends
-        const nextDay = new Date(date.getTime() + msPerDay - 2000);
+        const nextDay = new Date(date.getTime() + getTimelineDurationMs(date) - 2000);
 
         // Normally we'd want to just let responsive css handle this,
         // but since mobile browsers are often underpowered,
@@ -303,6 +320,7 @@ function Guide(options) {
         };
 
         apiClient.getLiveTvChannels(channelQuery).then(function (channelsResult) {
+            if (destroyed || request !== requestGeneration) return;
             const btnPreviousPage = context.querySelector('.btnPreviousPage');
             const btnNextPage = context.querySelector('.btnNextPage');
 
@@ -353,12 +371,34 @@ function Guide(options) {
             }
 
             apiClient.getLiveTvPrograms(programQuery).then(function (programsResult) {
-                const guideOptions = { focusProgramOnRender, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs };
+                if (destroyed || request !== requestGeneration) return;
+                const guideOptions = { focusProgramOnRender, scrollToTimeMs: scrollToTime, focusToTimeMs: focusToTime };
 
                 renderGuide(context, date, channelsResult.Items, programsResult.Items, renderOptions, guideOptions, apiClient);
 
+                if (refreshPosition) {
+                    programGrid.scrollLeft = refreshPosition.scrollLeft;
+                    const verticalScroller = context.querySelector('.guideVerticalScroller');
+                    if (verticalScroller) verticalScroller.scrollTop = refreshPosition.scrollTop;
+                    const focusTarget = refreshPosition.programId && Array.from(context.querySelectorAll('.programCell')).find(cell => cell.getAttribute('data-id') === refreshPosition.programId)
+                        || refreshPosition.channelId && Array.from(context.querySelectorAll('.channelPrograms')).find(row => row.getAttribute('data-channelid') === refreshPosition.channelId)?.querySelector('.programCell')
+                        || null;
+                    focusTarget?.focus();
+                    refreshPosition = null;
+                }
+                if (options.floatingOverlay && !channelsResult.Items?.length) options.onStatus?.('No Live TV channels are available for this account.');
+                else options.onStatus?.('');
+                hideLoading();
+            }).catch(function () {
+                if (destroyed || request !== requestGeneration) return;
+                renderGuide(context, date, channelsResult.Items || [], [], renderOptions, { focusProgramOnRender, scrollToTimeMs: scrollToTime, focusToTimeMs: focusToTime }, apiClient);
+                options.onStatus?.('Programme data could not be loaded. Channels remain available; use Refresh to retry.');
                 hideLoading();
             });
+        }).catch(function () {
+            if (destroyed || request !== requestGeneration) return;
+            options.onStatus?.('Channels could not be loaded. Use Refresh to retry; playback keeps running.');
+            hideLoading();
         });
     }
 
@@ -443,7 +483,8 @@ function Guide(options) {
         let html = '';
 
         const startMs = date.getTime();
-        const endMs = startMs + msPerDay - 1;
+        const timelineDurationMs = getTimelineDurationMs(date);
+        const endMs = startMs + timelineDurationMs - 1;
 
         const outerCssClass = layoutManager.tv ? 'channelPrograms channelPrograms-tv' : 'channelPrograms';
 
@@ -492,12 +533,12 @@ function Guide(options) {
             items[program.Id] = program;
 
             const renderStartMs = Math.max(startDateLocalMs, startMs);
-            let startPercent = (startDateLocalMs - startMs) / msPerDay;
+            let startPercent = (startDateLocalMs - startMs) / timelineDurationMs;
             startPercent *= 100;
             startPercent = Math.max(startPercent, 0);
 
             const renderEndMs = Math.min(endDateLocalMs, endMs);
-            let endPercent = (renderEndMs - renderStartMs) / msPerDay;
+            let endPercent = (renderEndMs - renderStartMs) / timelineDurationMs;
             endPercent *= 100;
 
             let cssClass = 'programCell itemAction';
@@ -678,6 +719,8 @@ function Guide(options) {
     }
 
     function renderGuide(context, date, channels, programs, renderOptions, guideOptions, apiClient) {
+        channels = channels || [];
+        programs = programs || [];
         programs.sort(function (a, b) {
             return getProgramSortOrder(a, channels) - getProgramSortOrder(b, channels);
         });
@@ -694,22 +737,22 @@ function Guide(options) {
         renderChannelHeaders(context, channels, apiClient);
 
         const startDate = date;
-        const endDate = new Date(startDate.getTime() + msPerDay);
+        const endDate = new Date(startDate.getTime());
+        endDate.setDate(endDate.getDate() + 1);
         context.querySelector('.timeslotHeaders').innerHTML = getTimeslotHeadersHtml(startDate, endDate);
         items = {};
         renderPrograms(context, date, channels, programs, renderOptions);
 
         if (guideOptions.focusProgramOnRender) {
-            focusProgram(context, itemId, channelRowId, guideOptions.focusToTimeMs, guideOptions.startTimeOfDayMs);
+            focusProgram(context, itemId, channelRowId, guideOptions.focusToTimeMs, startDate);
         }
 
-        scrollProgramGridToTimeMs(context, guideOptions.scrollToTimeMs, guideOptions.startTimeOfDayMs);
+        scrollProgramGridToTimeMs(context, guideOptions.scrollToTimeMs, startDate);
+        options.onRender?.({ date, durationMs: getTimelineDurationMs(date), programGrid, timeslotHeaders, channels });
     }
 
-    function scrollProgramGridToTimeMs(context, scrollToTimeMs, startTimeOfDayMs) {
-        scrollToTimeMs -= startTimeOfDayMs;
-
-        const pct = scrollToTimeMs / msPerDay;
+    function scrollProgramGridToTimeMs(context, scrollToTime, startDate) {
+        const pct = Math.max(0, Math.min(1, (scrollToTime.getTime() - startDate.getTime()) / getTimelineDurationMs(startDate)));
 
         programGrid.scrollTop = 0;
 
@@ -718,7 +761,7 @@ function Guide(options) {
         nativeScrollTo(programGrid, scrollPos, true);
     }
 
-    function focusProgram(context, itemId, channelRowId, focusToTimeMs, startTimeOfDayMs) {
+    function focusProgram(context, itemId, channelRowId, focusToTime, startDate) {
         let focusElem;
         if (itemId) {
             focusElem = context.querySelector('[data-id="' + itemId + '"]');
@@ -737,9 +780,7 @@ function Guide(options) {
                 autoFocusParent = programGrid;
             }
 
-            focusToTimeMs -= startTimeOfDayMs;
-
-            const pct = (focusToTimeMs / msPerDay) * 100;
+            const pct = Math.max(0, Math.min(1, (focusToTime.getTime() - startDate.getTime()) / getTimelineDurationMs(startDate))) * 100;
 
             let programCell = autoFocusParent.querySelector('.programCell');
 
@@ -799,11 +840,12 @@ function Guide(options) {
         }
     }
 
-    function changeDate(page, date, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs, focusProgramOnRender) {
+    function changeDate(page, date, scrollToTime, focusToTime, focusProgramOnRender) {
         const newStartDate = normalizeDateToTimeslot(date);
         currentDate = newStartDate;
 
-        reloadGuide(page, newStartDate, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs, focusProgramOnRender);
+        const request = ++requestGeneration;
+        reloadGuide(page, newStartDate, scrollToTime, focusToTime, focusProgramOnRender, request);
     }
 
     function getDateTabText(date, isActive, tabIndex) {
@@ -812,7 +854,7 @@ function Guide(options) {
         let html = '<button is="emby-button" class="' + cssClass + '" data-index="' + tabIndex + '" data-date="' + date.getTime() + '">';
         let tabText = datetime.toLocaleDateString(date, { weekday: 'short' });
 
-        tabText += '<br/>';
+        tabText += options.floatingOverlay ? ' ' : '<br/>';
         tabText += date.getDate();
         html += '<div class="emby-button-foreground">' + tabText + '</div>';
         html += '</button>';
@@ -843,14 +885,8 @@ function Guide(options) {
         // TODO: Use date-fns
         const date = new Date();
 
-        if (currentDate) {
-            date.setTime(currentDate.getTime());
-        }
-
-        date.setHours(nowHours, 0, 0, 0);
-
-        let startTimeOfDayMs = (start.getHours() * 60 * 60 * 1000);
-        startTimeOfDayMs += start.getMinutes() * 60 * 1000;
+        if (currentDate) date.setTime(currentDate.getTime());
+        if (!currentDate || !options.preservePositionOnRefresh) date.setHours(nowHours, 0, 0, 0);
 
         while (start <= end) {
             const isActive = date.getDate() === start.getDate() && date.getMonth() === start.getMonth() && date.getFullYear() === start.getFullYear();
@@ -865,26 +901,25 @@ function Guide(options) {
         page.querySelector('.emby-tabs-slider').innerHTML = dateTabsHtml;
         page.querySelector('.guideDateTabs').refresh();
 
-        const newDate = new Date();
-        const newDateHours = newDate.getHours();
-        let scrollToTimeMs = newDateHours * 60 * 60 * 1000;
-
-        const minutes = newDate.getMinutes();
-        if (minutes >= 30) {
-            scrollToTimeMs += 30 * 60 * 1000;
-        }
-
-        const focusToTimeMs = ((newDateHours * 60) + minutes) * 60 * 1000;
-        changeDate(page, date, scrollToTimeMs, focusToTimeMs, startTimeOfDayMs, layoutManager.tv);
+        const now = new Date();
+        const scrollToTime = new Date(date.getTime());
+        scrollToTime.setHours(now.getHours(), now.getMinutes() >= 30 ? 30 : 0, 0, 0);
+        changeDate(page, date, scrollToTime, now, layoutManager.tv);
     }
 
     function reloadPage(page) {
         showLoading();
 
         const apiClient = ServerConnections.getApiClient(options.serverId);
+        const request = ++requestGeneration;
 
         apiClient.getLiveTvGuideInfo().then(function (guideInfo) {
+            if (destroyed || request !== requestGeneration) return;
             setDateRange(page, guideInfo);
+        }).catch(function () {
+            if (destroyed || request !== requestGeneration) return;
+            options.onStatus?.('Guide dates could not be loaded. Use Refresh to retry; playback keeps running.');
+            hideLoading();
         });
     }
 
@@ -1043,6 +1078,7 @@ function Guide(options) {
                     {
                         item: item
                     }]);
+                options.onProgramFocus?.(item);
             }
         }
 
@@ -1145,6 +1181,28 @@ function Guide(options) {
     const programGrid = guideContext.querySelector('.programGrid');
     const timeslotHeaders = guideContext.querySelector('.timeslotHeaders');
 
+    if (options.floatingOverlay) {
+        guideContext.classList.add('tvguide-floatingOverlay');
+        guideContext.addEventListener('click', function (event) {
+            const channel = event.target.closest('.guide-channelHeaderCell');
+            const programCell = event.target.closest('.programCell');
+            if (!channel && !programCell) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (channel) {
+                options.onChannelSelect?.(channel.getAttribute('data-id'));
+                return;
+            }
+            const startDate = datetime.parseISO8601Date(programCell.getAttribute('data-startdate'), { toLocal: true }).getTime();
+            const endDate = datetime.parseISO8601Date(programCell.getAttribute('data-enddate'), { toLocal: true }).getTime();
+            if (Date.now() >= startDate && Date.now() < endDate) {
+                options.onProgramSelect?.(items[programCell.getAttribute('data-id')], true);
+            } else {
+                options.onProgramSelect?.(items[programCell.getAttribute('data-id')], false);
+            }
+        }, true);
+    }
+
     if (layoutManager.tv) {
         dom.addEventListener(guideContext.querySelector('.guideVerticalScroller'), 'focus', onScrollerFocus, {
             capture: true,
@@ -1199,31 +1257,23 @@ function Guide(options) {
 
         const tabButton = allTabButtons[parseInt(e.detail.selectedTabIndex, 10)];
         if (tabButton) {
-            const previousButton = e.detail.previousIndex == null ? null : allTabButtons[parseInt(e.detail.previousIndex, 10)];
-
             const date = new Date();
             date.setTime(parseInt(tabButton.getAttribute('data-date'), 10));
 
             const scrollWidth = programGrid.scrollWidth;
             let scrollToTimeMs;
             if (scrollWidth) {
-                scrollToTimeMs = (programGrid.scrollLeft / scrollWidth) * msPerDay;
+                scrollToTimeMs = (programGrid.scrollLeft / scrollWidth) * getTimelineDurationMs(currentDate || date);
             } else {
                 scrollToTimeMs = 0;
             }
 
-            if (previousButton) {
-                const previousDate = new Date();
-                previousDate.setTime(parseInt(previousButton.getAttribute('data-date'), 10));
+            const previousStart = currentDate || date;
+            const previousPosition = new Date(previousStart.getTime() + scrollToTimeMs);
+            const scrollToTime = new Date(date.getTime());
+            scrollToTime.setHours(previousPosition.getHours(), previousPosition.getMinutes(), previousPosition.getSeconds(), 0);
 
-                scrollToTimeMs += (previousDate.getHours() * 60 * 60 * 1000);
-                scrollToTimeMs += (previousDate.getMinutes() * 60 * 1000);
-            }
-
-            let startTimeOfDayMs = (date.getHours() * 60 * 60 * 1000);
-            startTimeOfDayMs += (date.getMinutes() * 60 * 1000);
-
-            changeDate(guideContext, date, scrollToTimeMs, scrollToTimeMs, startTimeOfDayMs, false);
+            changeDate(guideContext, date, scrollToTime, scrollToTime, false);
         }
     });
 

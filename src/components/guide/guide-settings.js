@@ -51,14 +51,6 @@ function save(context) {
 
     userSettings.set('guide-colorcodedbackgrounds', context.querySelector('.chkColorCodedBackgrounds').checked);
     userSettings.set('livetv-favoritechannelsattop', context.querySelector('.chkFavoriteChannelsAtTop').checked);
-
-    const sortBys = context.querySelectorAll('.chkSortOrder');
-    for (const sortBy of sortBys) {
-        if (sortBy.checked) {
-            userSettings.set('livetv-channelorder', sortBy.value);
-            break;
-        }
-    }
 }
 
 function load(context) {
@@ -76,13 +68,6 @@ function load(context) {
 
     context.querySelector('.chkColorCodedBackgrounds').checked = userSettings.get('guide-colorcodedbackgrounds') === 'true';
     context.querySelector('.chkFavoriteChannelsAtTop').checked = userSettings.get('livetv-favoritechannelsattop') !== 'false';
-
-    const sortByValue = userSettings.get('livetv-channelorder') || 'Number';
-
-    const sortBys = context.querySelectorAll('.chkSortOrder');
-    for (const sortBy of sortBys) {
-        sortBy.checked = sortBy.value === sortByValue;
-    }
 }
 
 function showEditor(options) {

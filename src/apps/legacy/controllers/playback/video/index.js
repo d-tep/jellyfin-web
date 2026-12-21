@@ -44,6 +44,13 @@ export default function (view) {
     let floatingGuide = null;
     let floatingGuideItemId = null;
     let restoreGuideFocus = true;
+    let liveGuideItem = null;
+
+    function updateGuideItem(player, item) {
+        liveGuideItem = player?.isLocalPlayer && item?.Type === 'TvChannel' && item.Id ? item : null;
+        if (floatingGuide && liveGuideItem?.Id !== floatingGuideItemId) closeFloatingGuide(false);
+        guideButton.classList.toggle('hide', !liveGuideItem);
+    }
 
     function closeFloatingGuide(restoreFocus) {
         restoreGuideFocus = restoreFocus;
@@ -56,8 +63,8 @@ export default function (view) {
             if (automatic !== true) closeFloatingGuide(true);
             return;
         }
-        if (currentItem?.Type !== 'TvChannel' || !currentPlayer?.isLocalPlayer || getOpenedDialog()) return;
-        const item = currentItem;
+        if (!liveGuideItem || getOpenedDialog()) return;
+        const item = liveGuideItem;
         restoreGuideFocus = true;
         floatingGuideItemId = item.Id;
         hideOsd();
@@ -69,7 +76,7 @@ export default function (view) {
             onClose: info => {
                 floatingGuide = null;
                 floatingGuideItemId = null;
-                if (restoreGuideFocus && !info?.automatic) showOsd(view.querySelector('.btnFloatingGuide'));
+                if (restoreGuideFocus && !info?.automatic) showOsd(guideButton);
             }
         });
     }
@@ -223,13 +230,6 @@ export default function (view) {
     function updateNowPlayingInfo(player, state) {
         const item = state.NowPlayingItem;
 
-        if (floatingGuide && item?.Id !== floatingGuideItemId) closeFloatingGuide(false);
-        view.querySelector('.btnFloatingGuide').classList.toggle('hide', item?.Type !== 'TvChannel' || !player?.isLocalPlayer);
-        if (item?.Type === 'TvChannel' && player?.isLocalPlayer && !floatingGuide && takeStartupGuide(item.Id)) {
-            setTimeout(() => {
-                if (currentItem?.Id === item.Id) showFloatingGuide(true);
-            }, 0);
-        }
         currentItem = item;
         if (!item) {
             updateRecordingButton(null);
@@ -313,6 +313,12 @@ export default function (view) {
 
     function showOsd(focusElement) {
         if (floatingGuide) return;
+        if (currentPlayer?.isLocalPlayer) {
+            const item = playbackManager.currentItem(currentPlayer);
+            if (item && (item.Type === 'TvChannel' ? item.Id : undefined) !== liveGuideItem?.Id) {
+                updateGuideItem(currentPlayer, item);
+            }
+        }
         Events.trigger(document, EventType.SHOW_VIDEO_OSD, [ true ]);
         slideDownToShow(headerElement);
         showMainOsdControls(focusElement);
@@ -453,7 +459,7 @@ export default function (view) {
     function onInputCommand(e) {
         const player = currentPlayer;
 
-        if (e.detail.command === 'guide' && currentItem?.Type === 'TvChannel' && player?.isLocalPlayer) {
+        if (e.detail.command === 'guide' && liveGuideItem) {
             e.preventDefault();
             showFloatingGuide();
             return;
@@ -563,6 +569,13 @@ export default function (view) {
         const player = this;
 
         if (state.NowPlayingItem) {
+            updateGuideItem(player, state.NowPlayingItem);
+            const channelId = liveGuideItem?.Id;
+            if (channelId && !floatingGuide && takeStartupGuide(channelId)) {
+                setTimeout(() => {
+                    if (liveGuideItem?.Id === channelId) showFloatingGuide(true);
+                }, 0);
+            }
             isEnabled = true;
             updatePlayerStateInternal(event, player, state);
             updatePlaylist();
@@ -603,6 +616,7 @@ export default function (view) {
 
     function onPlaybackStopped(e, state) {
         closeFloatingGuide(false);
+        updateGuideItem(null, null);
         currentRuntimeTicks = null;
         resetUpNextDialog();
         console.debug('nowplaying event: ' + e.type);
@@ -677,6 +691,7 @@ export default function (view) {
             Events.off(player, 'endFetch', onEndFetch);
             currentPlayer = null;
         }
+        updateGuideItem(null, null);
     }
 
     function onTimeUpdate() {
@@ -1276,7 +1291,7 @@ export default function (view) {
 
         const key = keyboardnavigation.getKeyName(e);
 
-        if (key === 'KeyG' && currentItem?.Type === 'TvChannel' && currentPlayer?.isLocalPlayer) {
+        if (key === 'KeyG' && liveGuideItem) {
             e.preventDefault();
             e.stopPropagation();
             showFloatingGuide();
@@ -1710,6 +1725,7 @@ export default function (view) {
     const transitionEndEventName = dom.whichTransitionEvent();
     const headerElement = document.querySelector('.skinHeader');
     const osdBottomElement = view.querySelector('.videoOsdBottom-maincontrols');
+    const guideButton = view.querySelector('.btnFloatingGuide');
 
     nowPlayingPositionSlider.enableKeyboardDragging();
     nowPlayingVolumeSlider.enableKeyboardDragging();
@@ -1832,7 +1848,7 @@ export default function (view) {
         playbackManager.toggleAirPlay(currentPlayer);
     });
     view.querySelector('.btnVideoOsdSettings').addEventListener('click', onSettingsButtonClick);
-    view.querySelector('.btnFloatingGuide').addEventListener('click', () => showFloatingGuide());
+    guideButton.addEventListener('click', () => showFloatingGuide());
     view.addEventListener('viewhide', function () {
         clearHideAnimationEventListeners(headerElement);
         headerElement.classList.remove('hide');

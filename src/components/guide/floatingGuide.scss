@@ -1,4 +1,4 @@
-.floatingLiveGuide {
+.dialog.floatingLiveGuide {
     position: fixed !important;
     top: auto !important;
     right: 2vw !important;
@@ -8,30 +8,18 @@
     flex-direction: column;
     box-sizing: border-box;
     width: 96vw !important;
-    height: 54vh !important;
+    height: auto !important;
     max-width: none !important;
-    max-height: none !important;
+    min-height: 0;
     margin: 0 !important;
-    padding: 0.8em;
-    border: 1px solid #657080;
-    border-radius: 0.5em;
-    background: rgba(12, 18, 27, 0.96);
-    color: #fff;
-    font-size: 0.8rem;
+    padding: 0.25em 0.6em;
+    border: 0;
+    border-radius: var(--abyss-radius, 12px);
+    background: var(--jf-palette-background-default, #101010);
+    color: var(--jf-palette-text-primary, #f5f5f7);
+    box-shadow: 0 8px 36px rgba(0, 0, 0, 0.45);
     text-align: left;
     transform: none !important;
-
-    button {
-        min-width: 44px;
-        min-height: 44px;
-        box-sizing: border-box;
-        border: 2px solid transparent;
-        border-radius: 0.2em;
-        background: #263344;
-        color: inherit;
-        font: inherit;
-        cursor: pointer;
-    }
 }
 
 .floatingGuideHeader {
@@ -44,14 +32,16 @@
         margin: 0 0.6em 0 0;
         font-size: 1.25em;
     }
-}
-
-.floatingGuideActions {
-    display: flex;
 
     button {
-        margin-left: 0.4em;
-        padding: 0.35em 0.7em;
+        min-width: 44px;
+        min-height: 40px;
+        padding: 0.2em 0.7em;
+        border: 0;
+        border-radius: 50px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
     }
 }
 
@@ -68,112 +58,144 @@
 
 .floatingGuideDetail {
     flex-shrink: 0;
-    height: 2.7em;
-    margin: 0.4em 0;
+    margin: 0.25em 0;
     overflow: hidden;
     line-height: 1.35;
-}
-
-.floatingGuideTimes {
-    display: flex;
-    flex-shrink: 0;
-    margin: 0 0.6em 0.3em 13.5em;
-
-    span {
-        width: 25%;
-        font-size: 0.85em;
-    }
-}
-
-.floatingGuideRows {
-    position: relative;
-    flex: 1 1 0;
-    min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
-}
-
-.floatingGuideRow {
-    display: flex;
-    height: 3.1em;
-    min-height: 48px;
-    padding-bottom: 0.25em;
-}
-
-.floatingGuideChannel {
-    flex: 0 0 13em;
-    overflow: hidden;
-    padding: 0.35em;
-    text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: 0.85em;
 
-    &[aria-current] { color: #70dcff; }
+    &:empty { display: none; }
 }
 
-// A distinct label column leaves the timeline easy to scan.
-.floatingLiveGuide .floatingGuideChannel {
-    margin-right: 0.5em;
-    border-color: #52667d;
-    background: #172333;
-    font-weight: 600;
-}
-
-.floatingGuidePrograms {
-    position: relative;
-    flex: 1;
+.floatingGuideNative {
+    flex: 0 0 auto;
     min-width: 0;
-}
-
-.floatingGuideProgram {
-    position: absolute;
-    top: 0;
-    height: 100%;
-    min-width: 0 !important;
+    min-height: 0;
     overflow: hidden;
-    padding: 0.35em;
-    text-align: left;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
 
-.floatingGuideEmpty {
-    width: 100%;
-    height: 100%;
-    text-align: left;
-    padding-left: 0.6em;
-}
+    .tvguide {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+    }
 
-// Insets and dark gutters separate adjacent programmes without moving
-// their time-based positions. Existing focus and current-channel colours stay.
-.floatingLiveGuide .floatingGuideProgram,
-.floatingLiveGuide .floatingGuideEmpty {
-    border-color: #0c121b;
-    border-radius: 0.35em;
-    box-shadow: inset 0 0 0 1px #63758c;
-    padding: 0.45em 0.65em;
+    .tvGuideHeader {
+        flex: 0 0 auto;
+        margin-bottom: 0;
+    }
+
+    .guideHeaderDateSelection {
+        display: flex;
+        align-items: center;
+        padding: 0.1em 0;
+    }
+
+    .guideDateTabs {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .manual-guide-toolbar-compact .manual-guide-record {
+        height: auto;
+        min-height: 0;
+        padding: 0.15em 0.7em;
+        font-size: 0.75em;
+        line-height: 1.2;
+    }
+
+    .guide-date-tab-button {
+        padding: 0.15em 0.6em;
+        font-size: 0.75em;
+        line-height: 1.2;
+    }
+
+    .timeslotHeaders {
+        font-size: 100%;
+    }
+
+    .guide-channelTimeslotHeader,
+    .timeslotHeader {
+        height: 1.4em;
+        line-height: 1.4em;
+    }
+
+    .guide-current-time-header {
+        padding-top: 0.9em;
+    }
+
+    .channelPrograms-tv,
+    .guide-channelHeaderCell-tv {
+        height: 2.5em;
+    }
+
+    .guideVerticalScroller {
+        box-sizing: border-box;
+        height: 5em;
+        max-height: 5em;
+        min-height: 0;
+        padding-bottom: 0;
+    }
+
+    .channelPrograms,
+    .timeslotHeadersInner {
+        width: 864vw;
+    }
+
+    .btnGuideViewSettings {
+        display: none !important;
+    }
+
+    .guide-current-time-line,
+    .guide-current-time-label {
+        position: absolute;
+        z-index: 8;
+        pointer-events: none;
+    }
+
+    .guide-current-time-line {
+        top: 0;
+        width: 2px;
+        background: #fff;
+        box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+    }
+
+    .guide-current-time-label {
+        top: 0;
+        box-sizing: border-box;
+        height: 100%;
+        padding: 0 0.35em;
+        border-left: 2px solid #fff;
+        background: transparent;
+        color: #fff;
+        font-size: 0.65em;
+        line-height: 1.35;
+        white-space: nowrap;
+    }
+
+    .guide-current-time-line[hidden],
+    .guide-current-time-label[hidden] {
+        display: none;
+    }
 }
 
 .floatingGuideStatus {
     flex-shrink: 0;
-    min-height: 1.4em;
     margin-top: 0.4em;
     font-size: 0.8em;
+
+    &:empty { display: none; }
 }
 
-@media (max-width: 800px) {
-    .floatingLiveGuide { height: 65vh !important; }
-    .floatingGuideHeader { flex-wrap: wrap; }
-    .floatingGuideActions { margin-top: 0.4em; }
-    .floatingGuideChannel { flex-basis: 8em; }
-    .floatingGuideTimes { margin-left: 8.5em; }
-}
-
-.floatingLiveGuide button:focus {
+.floatingGuideHeader button:focus {
     border-color: #fff;
     outline: 2px solid #00a4dc;
     outline-offset: -4px;
-    background: #164c68;
 }
 
-.floatingLiveGuide button:disabled { opacity: 0.4; }
+@media (max-width: 800px) {
+    .floatingGuideHeader {
+        flex-wrap: wrap;
+    }
+}
