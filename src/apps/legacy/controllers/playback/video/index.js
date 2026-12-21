@@ -1337,6 +1337,13 @@ export default function (view) {
         }
 
         if (layoutManager.tv && keyboardnavigation.isNavigationKey(key)) {
+            if (key === 'ArrowDown' && !e.shiftKey && currentVisibleMenu === 'osd' && liveGuideItem && !getOpenedDialog()) {
+                // Down with nowhere further to go in the OSD opens the Guide, like a Samsung TV.
+                const focused = document.activeElement;
+                setTimeout(() => {
+                    if (document.activeElement === focused && currentVisibleMenu === 'osd' && !floatingGuide) showFloatingGuide();
+                });
+            }
             if (!e.shiftKey) showOsd();
             return;
         }

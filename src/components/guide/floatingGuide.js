@@ -6,6 +6,7 @@ import './floatingGuide.scss';
 const PROGRAM_TILES = 4;
 const PROGRAM_WINDOW_MS = 12 * 60 * 60 * 1000;
 const CACHE_MS = 5 * 60 * 1000;
+const IDLE_CLOSE_MS = 40 * 1000;
 const PREFETCH_BEFORE = 2;
 const PREFETCH_AFTER = 4;
 const KEY_CHANNEL_UP = 427;
@@ -64,8 +65,7 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');
     dialog.setAttribute('aria-label', 'Live TV guide');
-    dialog.innerHTML = '<div class="floatingGuideAutoClose" role="status" hidden></div>'
-        + '<div class="floatingGuideBar">'
+    dialog.innerHTML = '<div class="floatingGuideBar">'
         + '<div class="floatingGuideSide">'
         + '<button type="button" class="floatingGuideSideButton" data-action="fullguide"><span class="material-icons" aria-hidden="true">grid_view</span><span>Full guide</span></button>'
         + '<button type="button" class="floatingGuideSideButton" data-action="record" hidden><span class="material-icons" aria-hidden="true">fiber_manual_record</span><span>Record</span></button>'
@@ -82,7 +82,6 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
     const block = dialog.querySelector('.floatingGuideChannel');
     const detail = dialog.querySelector('.floatingGuideDetail');
     const status = dialog.querySelector('.floatingGuideStatus');
-    const autoClose = dialog.querySelector('.floatingGuideAutoClose');
     const fullGuideButton = dialog.querySelector('[data-action="fullguide"]');
     const recordButton = dialog.querySelector('[data-action="record"]');
     const interactions = ['keydown', 'pointerdown', 'touchstart', 'wheel', 'command'];
@@ -95,8 +94,10 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
     let closing = false;
     let tuning = false;
     let fullGuideRequested = false;
-    let autoCloseTimer = 0;
-    let autoCloseTick = 0;
+    let recordingAllowed = false;
+    let recordingBusy = false;
+    let statusTimer = 0;
+    let idleTimer = 0;
     const refreshTimer = setInterval(() => renderChannel(true), 30000);
 
     const stillOwned = () => apiClient.getCurrentUserId() === owner;
@@ -108,12 +109,28 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         }
     };
 
+    // Closes the bar after a period without interaction; any interaction restarts the 40 s timer.
+    function armIdleClose(ms) {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+            if (!active()) return;
+            // Never close underneath another dialog such as Record by time.
+            if (Array.from(document.querySelectorAll('.dialog.opened')).some(other => other !== dialog)) {
+                armIdleClose(IDLE_CLOSE_MS);
+                return;
+            }
+            dialog.dataset.autoClosed = 'true';
+            close();
+        }, ms);
+    }
+
     function keepOpen() {
-        clearTimeout(autoCloseTimer);
-        clearInterval(autoCloseTick);
-        autoCloseTimer = 0;
-        autoCloseTick = 0;
-        autoClose.hidden = true;
+        if (active()) armIdleClose(IDLE_CLOSE_MS);
+    }
+
+    function stopIdleClose() {
+        clearTimeout(idleTimer);
+        idleTimer = 0;
         for (const name of interactions) document.removeEventListener(name, keepOpen, true);
     }
 
@@ -206,7 +223,14 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         }
         const airing = Date.parse(program.StartDate) <= now;
         if (airing) tile.classList.add('floatingGuideProgram-now');
-        tile.appendChild(element('span', 'floatingGuideProgramTime', (airing ? 'Now · ' : '') + time(program.StartDate) + ' – ' + time(program.EndDate)));
+        const timeLine = element('span', 'floatingGuideProgramTime', (airing ? 'Now · ' : '') + time(program.StartDate) + ' – ' + time(program.EndDate));
+        if (program.TimerId || program.SeriesTimerId) {
+            tile.classList.add('floatingGuideProgram-scheduled');
+            const icon = element('span', 'material-icons floatingGuideRecordIcon', 'fiber_manual_record');
+            icon.setAttribute('aria-label', airing ? 'Recording' : 'Scheduled to record');
+            timeLine.insertBefore(icon, timeLine.firstChild);
+        }
+        tile.appendChild(timeLine);
         tile.appendChild(element('span', 'floatingGuideProgramTitle', program.Name || 'Untitled programme'));
         if (airing) {
             const start = Date.parse(program.StartDate);
@@ -319,7 +343,51 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
             return;
         }
         describe(program);
+        if (recordingAllowed) {
+            void toggleRecording(program, false);
+            return;
+        }
         status.textContent = 'Starts at ' + time(program.StartDate) + '. Select the current programme to watch ' + (channel.Name || 'this channel') + '.';
+    }
+
+    function flashStatus(text) {
+        clearTimeout(statusTimer);
+        status.textContent = text;
+        statusTimer = setTimeout(() => {
+            if (status.textContent === text) status.textContent = '';
+        }, 4000);
+    }
+
+    // Schedules a one-off recording for the programme, or cancels its existing one.
+    async function toggleRecording(program, airing) {
+        if (recordingBusy || !active()) return;
+        keepOpen();
+        if (program.SeriesTimerId && !program.TimerId) {
+            flashStatus('Part of a series recording');
+            return;
+        }
+        recordingBusy = true;
+        clearTimeout(statusTimer);
+        status.textContent = program.TimerId ? 'Cancelling recording…' : 'Scheduling recording…';
+        try {
+            if (program.TimerId) {
+                await apiClient.cancelLiveTvTimer(program.TimerId);
+                delete program.TimerId;
+                if (active()) flashStatus('Recording cancelled');
+            } else {
+                const defaults = await apiClient.getNewLiveTvTimerDefaults({ programId: program.Id });
+                await apiClient.createLiveTvTimer(defaults);
+                const updated = await apiClient.getItem(owner, program.Id).catch(() => null);
+                program.TimerId = updated?.TimerId || 'scheduled';
+                if (active()) flashStatus(airing ? 'Recording ' + (program.Name || 'programme') : 'Recording scheduled');
+            }
+            if (active()) renderChannel(true);
+        } catch (error) {
+            console.error('Unable to change the recording', error);
+            if (active()) flashStatus('Could not change the recording. Try again.');
+        } finally {
+            recordingBusy = false;
+        }
     }
 
     function openFullGuide() {
@@ -332,6 +400,12 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         const recording = window.ManualGuideRecording;
         if (!recording || !active()) return;
         keepOpen();
+        const airing = programAt(0);
+        if (airing && Date.parse(airing.StartDate) <= Date.now()) {
+            if (airing.TimerId || airing.SeriesTimerId) flashStatus('Already recording ' + (airing.Name || 'this programme'));
+            else void toggleRecording(airing, true);
+            return;
+        }
         const opened = await recording.open(currentChannel()?.Id).catch(() => false);
         if (!opened && active()) status.textContent = 'Recording is not available for this account.';
     }
@@ -443,35 +517,24 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         }
     });
     dialog.addEventListener('closing', () => {
-        keepOpen();
+        stopIdleClose();
         closing = true;
         clearInterval(refreshTimer);
     });
     dialog.addEventListener('close', () => {
-        keepOpen();
+        stopIdleClose();
         closed = true;
         clearInterval(refreshTimer);
+        clearTimeout(statusTimer);
         inputManager.off(dialog, onCommand);
         onClose?.({ automatic: dialog.dataset.autoClosed === 'true', fullGuide: fullGuideRequested });
         // Navigate only after the dialog is gone so the full Guide gets focus.
         if (fullGuideRequested && stillOwned()) onFullGuide?.();
     }, { once: true });
 
-    if (autoCloseMs > 0) {
-        const ends = Date.now() + autoCloseMs;
-        const paint = () => {
-            autoClose.textContent = 'Closing in ' + Math.max(1, Math.ceil((ends - Date.now()) / 1000)) + ' s · press any button to keep the guide open';
-        };
-        paint();
-        autoClose.hidden = false;
-        autoCloseTick = setInterval(paint, 1000);
-        autoCloseTimer = setTimeout(() => {
-            keepOpen();
-            dialog.dataset.autoClosed = 'true';
-            close();
-        }, autoCloseMs);
-        for (const name of interactions) document.addEventListener(name, keepOpen, { capture: true, passive: true });
-    }
+    // Startup opens use a shorter first timeout; the bar never shows a countdown.
+    armIdleClose(autoCloseMs > 0 ? autoCloseMs : IDLE_CLOSE_MS);
+    for (const name of interactions) document.addEventListener(name, keepOpen, { capture: true, passive: true });
 
     inputManager.on(dialog, onCommand);
 
@@ -508,6 +571,7 @@ export default function openFloatingGuide({ apiClient, channelId, onTune, onClos
         const recording = window.ManualGuideRecording;
         if (recording && active()) {
             const allowed = await recording.available().catch(() => false);
+            recordingAllowed = !!allowed;
             if (active()) recordButton.hidden = !allowed;
         }
     }

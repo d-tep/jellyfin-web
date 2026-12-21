@@ -98,3 +98,76 @@ export class PlaybackRecovery {
         return true;
     }
 }
+
+interface LiveRecoveryOptions {
+    channelId: string;
+    snapshot: () => Snapshot;
+    retune: () => void;
+    failed: () => void;
+}
+
+const LIVE_STALL_MS = 12000;
+const LIVE_STARTUP_MS = 30000;
+const LIVE_RETUNE_WINDOW_MS = 300000;
+const LIVE_RETUNE_LIMIT = 3;
+const liveRetunes = new Map<string, number[]>();
+
+/**
+ * Live TV cannot resume a stalled provider connection: a stream refresh reuses the same
+ * live stream. Re-tune the channel instead, which closes it and opens a new connection.
+ */
+export class LiveStallRecovery {
+    private disposed = false;
+    private started = false;
+    private position = 0;
+    private lastProgress = Date.now();
+    private readonly timer: ReturnType<typeof setInterval>;
+
+    constructor(private readonly options: LiveRecoveryOptions) {
+        this.timer = setInterval(this.tick, 1000);
+    }
+
+    dispose() {
+        this.disposed = true;
+        clearInterval(this.timer);
+    }
+
+    cancel() {
+        this.position = this.options.snapshot().position;
+        this.lastProgress = Date.now();
+    }
+
+    // The VOD recovery hooks call recover() on errors; a re-tune covers those too.
+    recover(): boolean {
+        if (this.disposed) return false;
+        this.dispose();
+        const now = Date.now();
+        const recent = (liveRetunes.get(this.options.channelId) || []).filter(time => now - time < LIVE_RETUNE_WINDOW_MS);
+        if (recent.length >= LIVE_RETUNE_LIMIT) {
+            liveRetunes.delete(this.options.channelId);
+            this.options.failed();
+            return true;
+        }
+        recent.push(now);
+        liveRetunes.set(this.options.channelId, recent);
+        console.warn(`[playback-recovery] Live stream stalled; re-tuning (${recent.length}/${LIVE_RETUNE_LIMIT})`);
+        this.options.retune();
+        return true;
+    }
+
+    private readonly tick = () => {
+        if (this.disposed) return;
+        const state = this.options.snapshot();
+        if ((state.paused && !state.ended) || state.seeking) {
+            this.position = state.position;
+            this.lastProgress = Date.now();
+            return;
+        }
+        if (state.position > this.position + 0.25) {
+            this.started = true;
+            this.position = state.position;
+            this.lastProgress = Date.now();
+        }
+        if (Date.now() - this.lastProgress >= (this.started ? LIVE_STALL_MS : LIVE_STARTUP_MS)) this.recover();
+    };
+}

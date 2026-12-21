@@ -9,12 +9,13 @@
     flex-direction: column;
     box-sizing: border-box;
     width: 100vw !important;
-    height: auto !important;
+    // Fixed height so the bar never jumps when guide data, hints or status change.
+    height: 31vh !important;
     max-width: none !important;
-    max-height: 32vh !important;
+    max-height: 31vh !important;
     min-height: 0;
     margin: 0 !important;
-    padding: 1.6em 3.3vw 0.9em;
+    padding: 1.2em 3.3vw 0.9em;
     overflow: hidden;
     border: 0;
     border-radius: 0;
@@ -26,20 +27,12 @@
     transform: none !important;
 }
 
-.floatingGuideAutoClose {
-    flex-shrink: 0;
-    margin: 0 0 0.3em 10.2em;
-    font-size: 0.85em;
-    opacity: 0.75;
-
-    &[hidden] { display: none; }
-}
-
 .floatingGuideBar {
     display: flex;
-    flex: 0 0 auto;
-    align-items: center;
+    flex: 1 1 auto;
+    align-items: stretch;
     min-width: 0;
+    min-height: 0;
 }
 
 .floatingGuideSide {
@@ -95,6 +88,7 @@
     flex: 1 1 auto;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
 }
 
 .floatingGuidePeek {
@@ -135,9 +129,11 @@
     display: flex;
     align-items: stretch;
     box-sizing: border-box;
+    flex: 1 1 auto;
     min-width: 0;
-    min-height: 5.6em;
+    min-height: 0;
     margin: 0.25em 0;
+    overflow: hidden;
     padding: 0.55em;
     border-radius: 0.9em;
     background: rgba(38, 38, 42, 0.94);
@@ -232,6 +228,7 @@
     justify-content: center;
     box-sizing: border-box;
     min-width: 0;
+    overflow: hidden;
     padding: 0.45em 0.8em;
     border: 0;
     border-radius: 0.6em;
@@ -254,6 +251,8 @@
 
 .floatingGuideProgramTime,
 .floatingGuideProgramLeft {
+    display: block;
+    max-width: 100%;
     overflow: hidden;
     font-size: 0.8em;
     text-overflow: ellipsis;
@@ -261,13 +260,28 @@
     opacity: 0.8;
 }
 
+.floatingGuideRecordIcon {
+    margin-right: 0.3em;
+    color: #e53935;
+    font-size: 1.15em;
+    line-height: 1;
+    vertical-align: -0.2em;
+}
+
+.floatingGuideProgram:focus .floatingGuideRecordIcon { color: #c62828; }
+
 .floatingGuideProgramTitle {
+    display: -webkit-box;
+    max-width: 100%;
     margin: 0.15em 0;
     overflow: hidden;
     font-size: 1.05em;
     font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
 }
 
 .floatingGuideProgress {
@@ -291,6 +305,7 @@
 
 .floatingGuideDetail {
     flex-shrink: 0;
+    height: 1.35em;
     margin: 0.2em 0 0 10.2em;
     overflow: hidden;
     font-size: 0.85em;
@@ -298,14 +313,21 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     opacity: 0.85;
-
-    &:empty { display: none; }
 }
 
+// Overlaid on the detail line so status messages never change the bar height.
 .floatingGuideStatus {
-    flex-shrink: 0;
-    margin-left: 10.2em;
+    position: absolute;
+    right: 3.3vw;
+    bottom: 0.9em;
+    max-width: 50%;
+    overflow: hidden;
+    padding: 0.1em 0.6em;
+    border-radius: 0.4em;
+    background: rgba(0, 0, 0, 0.75);
     font-size: 0.85em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 
     &:empty { display: none; }
 }

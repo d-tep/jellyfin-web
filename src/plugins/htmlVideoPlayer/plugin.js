@@ -46,7 +46,7 @@ import { includesAny } from '../../utils/container.ts';
 import { isHls } from '../../utils/mediaSource.ts';
 import alert from '../../components/alert';
 import { RemoteSubtitleStream } from './remoteSubtitleStream';
-import { PlaybackRecovery } from './playbackRecovery';
+import { LiveStallRecovery, PlaybackRecovery } from './playbackRecovery';
 
 const NATIVE_UNSUPPORTED_SUBTITLE_CODECS = ['ssa', 'ass', 'pgssub', 'dvdsub', 'vobsub'];
 const ASS_SUBTITLE_CODECS = ['ssa', 'ass'];
@@ -554,6 +554,23 @@ export class HtmlVideoPlayer {
     }
 
     configurePlaybackRecovery(elem, options) {
+        if (!options.isPlaybackRecovery && (browser.tizen || appHost.supports('playbackrecovery'))
+            && options.item?.Type === 'TvChannel') {
+            const item = options.item;
+            this.playbackRecovery = new LiveStallRecovery({
+                channelId: item.Id,
+                snapshot: () => ({
+                    position: elem.currentTime,
+                    duration: 0,
+                    paused: elem.paused && !elem.error,
+                    seeking: elem.seeking,
+                    ended: elem.ended
+                }),
+                retune: () => playbackManager.play({ ids: [item.Id], serverId: item.ServerId }),
+                failed: () => playbackManager.failPlaybackRecovery(this)
+            });
+            return;
+        }
         if (!options.isPlaybackRecovery && (browser.tizen || appHost.supports('playbackrecovery'))
             && options.mediaSource.Protocol === 'Http'
             && (options.item?.Type === 'Episode' || options.item?.Type === 'Movie')

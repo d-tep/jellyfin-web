@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PlaybackRecovery } from '../plugins/htmlVideoPlayer/playbackRecovery';
+import { LiveStallRecovery, PlaybackRecovery } from '../plugins/htmlVideoPlayer/playbackRecovery';
 
 function fixture() {
     const state = { position: 797, duration: 2400, paused: false, seeking: false, ended: false };
@@ -113,6 +113,56 @@ describe('TV playback recovery', () => {
         f.state.paused = true;
         await vi.advanceTimersByTimeAsync(150000);
         expect(f.refresh).toHaveBeenCalledTimes(5);
+        expect(f.failed).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('TV Live TV stall recovery', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    function live(channelId: string) {
+        const state = { position: 0, duration: 0, paused: false, seeking: false, ended: false };
+        const retune = vi.fn();
+        const failed = vi.fn();
+        const recovery = new LiveStallRecovery({ channelId, snapshot: () => state, retune, failed });
+        return { state, retune, failed, recovery };
+    }
+
+    it('re-tunes after twelve seconds frozen once playing, but allows a slow start', async () => {
+        const f = live('a');
+        await vi.advanceTimersByTimeAsync(20000);
+        expect(f.retune).not.toHaveBeenCalled();
+        f.state.position = 147.5;
+        await vi.advanceTimersByTimeAsync(11000);
+        expect(f.retune).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(f.retune).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(f.retune).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not re-tune while paused', async () => {
+        const f = live('b');
+        f.state.position = 10;
+        f.state.paused = true;
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(f.retune).not.toHaveBeenCalled();
+        f.recovery.dispose();
+    });
+
+    it('stops with an error after three re-tunes of one channel within five minutes', () => {
+        for (let i = 0; i < 3; i++) expect(live('c').recovery.recover()).toBe(true);
+        const f = live('c');
+        f.recovery.recover();
+        expect(f.retune).not.toHaveBeenCalled();
         expect(f.failed).toHaveBeenCalledTimes(1);
     });
 });
